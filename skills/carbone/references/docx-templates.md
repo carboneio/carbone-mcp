@@ -1,6 +1,6 @@
-# Carbone DOCX/ODT: Section & Layout Tips
+# Carbone DOCX/ODT Templates
 
-Read this file when the user asks about Carbone tags in Word/LibreOffice headers and footers, why a header tag throws "missing i+1", how to display a loop value in a header or footer, about floating text boxes used to bridge sections, about page numbers, repeated table headers or a table of contents, how a table row loop is built in Word (the end row, what is copied, the rows below), how to loop over list items or repeat a heading with its table, how wide the columns of a horizontal loop are, how to generate one page per item or insert a page break inside a loop without a trailing blank page, where to put `showBegin`/`showEnd` so a removed block leaves no empty paragraph, how `:drop(col)` removes a table column, why a paragraph holding only `:set`, alias, `{bindColor}` or `{o.}` tags leaves an empty line, how to keep the line breaks of a multi-line value, why a loop does not repeat a picture, how to keep merged cells/rows inside a table loop, or how to draw a horizontal (newspaper-column) repetition in a LibreOffice table.
+Read this file when the user asks about Carbone tags in Word/LibreOffice headers and footers, why a header tag throws "missing i+1", how to display a loop value in a header or footer, about floating text boxes used to bridge sections, about page numbers, repeated table headers or a table of contents, how a table row loop is built in Word (the end row, what is copied, the rows below), how to loop over list items or repeat a heading with its table, how wide the columns of a horizontal loop are, how to generate one page per item or insert a page break inside a loop without a trailing blank page, where to put `showBegin`/`showEnd` so a removed block leaves no empty paragraph, how `:drop(col)` removes a table column, why a paragraph holding only `:set`, alias, `{bindColor}` or `{o.}` tags leaves an empty line, how to render rich text (HTML) with the template's heading, list and table styles (`:html`), how to keep the line breaks of a multi-line value, why a loop does not repeat a picture, how to keep merged cells/rows inside a table loop, or how to draw a horizontal (newspaper-column) repetition in a LibreOffice table.
 
 ---
 
@@ -197,6 +197,23 @@ Subtotal {c.subtotal:formatC}   Tax ({d.taxRate}%) {c.tax:formatC}   Total {c.to
 { "taxRate": 8.25, "items": [ { "qty": 4, "price": 1899 }, { "qty": 4, "price": 349 }, { "qty": 4, "price": 189 }, { "qty": 4, "price": 79 } ] }
 ```
 → `Subtotal $10,064.00   Tax (8.25%) $830.28   Total $10,894.28` (`lang: en-us`). A stored value can feed the next `:set`; write each `:set` above the tags that read it.
+
+---
+
+## Rich text from HTML: `:html`
+
+A value that holds HTML renders as native Word content with `{d.terms:html}`. Add `{o.preReleaseFeatureIn=5019000}` (v5.19.0+) so it takes the styles of the template, like a statement of work whose clauses come from the data:
+```
+Velmont Advisory {d.number}{o.preReleaseFeatureIn=5019000}
+{d.terms:html(oltheme:LegalClauses,tabletheme:SowTable)}
+Signatures
+```
+- **Put the tag alone in a paragraph styled like the body text**: the HTML's paragraphs take that paragraph's style, spacing and indent, and the font, size and color of the tag; `<h1>`…`<h6>` take Heading 1…6 (so they reach the table of contents), links the Hyperlink style. Inline CSS in the HTML wins; `nostyle` ignores it.
+- **Numbering and tables from the template**: `oltheme:Name` / `ultheme:Name` use a list style (Home > Multilevel List > Define New List Style, level 2 "Include level number from" Level 1 for 1. / 1.1), `tabletheme:Name` a table style. Or set a table style as default (Table Design > right-click > Set as Default > This document only) on a temporary table, then delete it: every HTML table uses it.
+- Leave the tag **unformatted** when the HTML holds tables: a font color on the tag overrides the colors of the table style in every cell.
+- The HTML always starts a new paragraph; `:html(inline)` keeps it in the sentence. `nospace` removes the automatic spacing between blocks.
+- A tag in a **list item** of the template keeps the HTML in that item. A heading inside an HTML list item becomes the item's text: keep headings outside lists.
+- ODT gives the same result, except table styles: `tabletheme` and the default table style are DOCX-only. Everything else (elements, CSS, page breaks, tabs, what changes without the pre-release code) → `references/html-formatter.md`.
 
 ---
 

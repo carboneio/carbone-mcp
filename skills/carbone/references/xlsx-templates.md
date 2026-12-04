@@ -1,6 +1,6 @@
-# Carbone XLSX/ODS: Spreadsheet Tips
+# Carbone XLSX/ODS Templates
 
-Read this file when the user asks where to write tags in an Excel sheet (cells mixing text and tags, the `[i]`/`[i+1]` loop rows, sorted, filtered, nested and horizontal loops, `:drop(row)` placement, where to put an `{o.}` option), Excel formulas or totals below a loop, formulas, merged cells, conditional formatting, data validation, tables, charts, pivot tables or hyperlinks that must follow the rows Carbone adds (XLSX pre-release `5018000`), merging identical cells of a column with `:mergeCell`, why a cell's percentage/currency/accounting/date format is not applied (native number vs text), referencing injected rows with `INDIRECT`/`MATCH`/`INDEX`, frozen panes, pictures, barcodes, headers/footers, page setup for PDF or sheet names in XLSX, line breaks inside a cell, or generating one sheet per array item.
+Read this file when the user asks where to write tags in an Excel sheet (cells mixing text and tags, the `[i]`/`[i+1]` loop rows, sorted, filtered, nested and horizontal loops, `:drop(row)` placement, where to put an `{o.}` option), Excel formulas or totals below a loop, formulas, merged cells, conditional formatting, data validation, tables, charts, pivot tables or hyperlinks that must follow the rows Carbone adds (XLSX pre-release `5018000`), merging identical cells of a column with `:mergeCell`, why a cell's percentage/currency/accounting/date format is not applied (native number vs text), referencing injected rows with `INDIRECT`/`MATCH`/`INDEX`, frozen panes, pictures (`:imageFit`, removing a picture with `:drop(img)`), barcodes, rich text (HTML) in a cell with `:html`, headers/footers, page setup for PDF or sheet names in XLSX, line breaks inside a cell, or generating one sheet per array item.
 
 ---
 
@@ -110,7 +110,7 @@ Tested template (no pre-release tag): `A4:B4` and `A5:B5` merged for the product
 - It merges the rows as printed, so it works with sorted and filtered loops and `:drop(row)`. Only **adjacent** identical values merge: sort the loop when they are not already grouped in the data.
 - A cell merged horizontally in the template (`C4:D4`) keeps its width and grows down, which is useful for the parent cells of a nested loop.
 - A loop that repeats two rows per item is not merged: the rows must be consecutive.
-- XLSX templates only. For merged cells in a DOCX/ODT table loop → `docx-tips.md`.
+- XLSX templates only. For merged cells in a DOCX/ODT table loop → `docx-templates.md`.
 
 ---
 
@@ -156,10 +156,41 @@ Finds the total row dynamically regardless of how many rows Carbone injected.
 ## XLSX layout: frozen panes, pictures, page setup, sheet names
 
 - **Frozen panes** stay where they are, with or without `5018000`: freeze only rows above the loop.
-- **Pictures and barcodes** (tag in the alt text of a temporary picture: `{d.logo}`, `{d.ean:barcode(ean13, scale:6)}`, `{d.url:barcode(qrcode, scale:6)}`) are stretched to the size of the temporary picture: give it the proportions of the real images (square for a QR code). Loops do not repeat pictures: a picture in the `[i]` row stays on the first row, and a picture tag that uses the loop (`{d.items[i].photo}`) stops the render with an error. Place pictures outside the loop.
+- **Pictures and barcodes** (tag in the alt text of a temporary picture: `{d.logo}`, `{d.ean:barcode(ean13, scale:6)}`, `{d.url:barcode(qrcode, scale:6)}`) take the width of the temporary picture and keep their proportions (`fillWidth`, v5.19.0+; earlier versions stretched them). `{d.logo:imageFit(contain)}` fits the image inside the picture, `:imageFit(fill)` stretches it as before. A picture anchored between two cells becomes anchored to one cell. Remove it when there is no image with `{d.logo}{d.logo:ifEM:drop(img)}` in its alt text; `{d.showLogo:ifEQ(true):keep(img)}` works on a static picture too (v5.19.0+). Loops do not repeat pictures: a picture in the `[i]` row stays on the first row, and a picture tag that uses the loop (`{d.items[i].photo}`) stops the render with an error. Place pictures outside the loop.
 - **Headers and footers** (Page Layout > Header & Footer) accept tags next to Excel's page-number fields: `{d.company}` prints on every page.
 - **PDF output** prints each sheet with its own page setup (print area, orientation, scaling, headers and footers): set them per sheet in the template.
 - **Sheet names** accept tags. Excel caps a sheet name at 31 characters; a longer value makes Excel report a problem when it opens the file.
+
+---
+
+## Rich text in a cell: `:html` (v5.19.0+, pre-release)
+
+Add `{o.preReleaseFeatureIn=5019000}` and `:html` writes HTML as **rich text in the cell**, in the cell's font: bold, italic, colors, bullet lists, links and images. The inline CSS of the HTML wins:
+
+| Row | A | B | C | D |
+|---|---|---|---|---|
+| 1 | `{d.title}` | | | |
+| 2 | `{d.subtitle}{o.preReleaseFeatureIn=5019000}` | | | |
+| 3 | SKU | PRODUCT | DESCRIPTION | PRICE |
+| 4 | `{d.items[i].sku}` | `{d.items[i].name}` | `{d.items[i].description:html}` | `{d.items[i].price:formatN}` |
+| 5 | `{d.items[i+1].sku}` | | | |
+
+```json
+{ "title": "Workplace equipment catalog", "subtitle": "Winter 2026 price list",
+  "items": [
+    { "sku": "LT-1400", "name": "14-inch laptop", "price": 1149,
+      "description": "<img src=\"https://carbone.io/img/doc/docx-product-laptop.png\" width=\"40\" height=\"40\" alt=\"Laptop\"><p><strong>Lightweight laptop</strong> with a <em>matte, anti-glare display.</em></p><ul><li>16 GB memory, 512 GB SSD</li><li>3-year on-site warranty</li></ul>" },
+    { "sku": "MN-2700", "name": "27-inch monitor", "price": 329,
+      "description": "<p>QHD panel with 90 W USB-C charging. <span style=\"color:#1A7F37;font-weight:600\">Back in stock</span></p><ul><li>VESA mounts, see the <a href=\"https://www.example.com/datasheets/mn-2700.pdf\">datasheet</a></li></ul>" } ] }
+```
+→ C4 holds the laptop picture and "**Lightweight laptop** with a *matte, anti-glare display.*", a blank line, then `• 16 GB memory, 512 GB SSD` / `• 3-year on-site warranty`; C5 shows "Back in stock" in bold green and a clickable "datasheet".
+
+- Set the description column to **Wrap text**. Leave the row height on automatic when the HTML has no image; with images, the row grows to fit them.
+- Paragraphs are separated by a blank line; `:html(nospace)` removes it and `:html(inline)` uses a single line break. Bullets and numbers are written as text (`•`, `1.`).
+- HTML tables become aligned lines of text, not cells. Images are anchored to the cell and follow sorting and filtering.
+- One clickable link per cell (the first one). The rich text of a cell stops at 32,767 characters, Excel's cell limit, so the file opens, whatever the output format (ODS has no cut).
+- Any other value longer than 32,767 characters is truncated too with `5019000`, but only when the report stays XLSX: a report converted to PDF or another format keeps the full text (ODS has no cut).
+- ODS gives the same result. Without the pre-release code, the HTML code prints as text. Options and supported elements → `html-formatter.md`.
 
 ---
 

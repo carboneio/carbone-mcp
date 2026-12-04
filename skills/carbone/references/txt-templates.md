@@ -1,6 +1,6 @@
 # Carbone TXT Templates
 
-Read this file when the user designs or debugs a plain-text template (TXT, or any text-based file: SMS, plain-text email, receipt, fixed-width bank or payroll file, ZPL label, printer commands): what Carbone keeps (spaces, line breaks, line endings, UTF-8), line breaks in values, control characters, tags that print nothing and the empty lines they leave, `:drop` not available, loops over lines or multi-line blocks (a prefix before the `[i]` tag, the line after `[i+1]`), conditional blocks that remove lines without an empty line, fixed-width records with `:padl`/`:padr`/`:substr`, amounts in cents, removing accents with `:unaccent`, receipts with aligned columns and totals stored by `:set`, ZPL shipping labels (one label per item, `^CI28`, escaping `^` and `~` with `^FH`), translations with punctuation, or converting a text report to PDF.
+Read this file when the user designs or debugs a plain-text template (TXT, or any text-based file: SMS, plain-text email, receipt, fixed-width bank or payroll file, ZPL label, printer commands): what Carbone keeps (spaces, line breaks, line endings, UTF-8), line breaks in values, control characters, tags that print nothing and the empty lines they leave, `:drop` not available, loops over lines or multi-line blocks (a prefix before the `[i]` tag, the line after `[i+1]`), conditional blocks that remove lines without an empty line, fixed-width records with `:padl`/`:padr`/`:substr`, amounts in cents, removing accents with `:unaccent`, receipts with aligned columns and totals stored by `:set`, ZPL shipping labels (one label per item, `^CI28`, escaping `^` and `~` with `^FH`), translations with punctuation, `&amp;` / `&lt;` in values and `{o.preReleaseFeatureIn=5019000}`, rich text (HTML) from a help desk, CRM or AI written as plain text with `:html`, or converting a text report to PDF.
 
 ---
 
@@ -23,7 +23,8 @@ Acme Logistics
 - **Control characters** in the data are removed, except tabs and line breaks. Write printer control codes, like the paper cut command of a receipt printer, in the template.
 - **A tag that prints nothing** (alias declaration, `:set`, `{o.}` option) alone on its line leaves an empty line. Write it at the start of another line (see "Receipts").
 - **`:drop` and `:keep` do not exist** in text templates: the render fails with `Formatter "drop" does not exist`. Remove lines with conditional blocks or loop filters.
-- Supported: substitutions, loops, formatters, conditions, translations, aggregators and `:set`. Nothing that needs a document element: no pictures, colors, charts, barcodes or hyperlinks (`references/format-support.md`).
+- **Add `{o.preReleaseFeatureIn=5019000}`** (v5.19.0+) so values print as they are: without it, `&`, `<` and `>` are XML-encoded and `R&D <Team>` prints `R&amp;D &lt;Team&gt;`. Write it at the end of a line that prints, not alone on a line.
+- Supported: substitutions, loops, formatters, conditions, translations, aggregators, `:set` and `:html` (v5.19.0+, see "HTML values"). Nothing that needs a document element: no pictures, colors, charts, barcodes or hyperlinks (`references/format-support.md`).
 
 ---
 
@@ -190,9 +191,52 @@ Zebra printers read ZPL, a text language: `^FO` places a field, `^FD` holds its 
 Bonjour Jane, votre colis AL7829341056 arrive le mercredi 18 novembre 2026 (matin).
 Suivre ou reprogrammer : https://track.acme.example/AL7829341056
 ```
-- Translated text is XML-encoded: `'` prints `&apos;`, `&` prints `&amp;`. Write apostrophes as `’` in the dictionary.
+- Translated text is XML-encoded, even with `5019000`: `'` prints `&apos;`, `&` prints `&amp;`. Write apostrophes as `’` in the dictionary.
 - `{t(...)}` keys can hold spaces and punctuation. Put the punctuation in the key when it changes with the language, like the space before a colon in French: `{t(Track or reschedule:)}`.
 - `:t` translates a value from the data (`morning` → `matin`); dates follow the language (`:formatD('dddd LL')`).
+
+---
+
+## HTML values: `:html`
+
+With `{o.preReleaseFeatureIn=5019000}` (v5.19.0+), `:html` writes it as plain text, like a copy from a browser: paragraphs separated by a blank line, list markers (`-`, `1.`), link URLs in parentheses, `<sup>`/`<sub>` as `m²` `CO₂`, tables as tab-separated lines (a tab inside a cell becomes a wide space so the columns stay aligned):
+```
+[{d.ticket.id}] {d.ticket.subject}{o.preReleaseFeatureIn=5019000}
+
+{d.reply:html}
+
+--
+{d.agent}
+```
+```json
+{ "ticket": { "id": "SUP-4821", "subject": "CO2 alerts in rooms 4B & 4C" }, "agent": "Jon, Ventora Support",
+  "reply": "<p>Hi Maya,</p><table><tr><th>Room</th><th>Area</th><th>Peak CO<sub>2</sub></th></tr><tr><td>4B</td><td>36 m<sup>2</sup></td><td>1450 ppm</td></tr></table><p>To fix it:</p><ol><li>Extend the schedule to 9 pm.</li><li>Keep the alert threshold at <b>1200 ppm</b>.</li></ol><p>See the <a href=\"https://support.example.com/guides/ventilation\">ventilation guide</a>.</p>" }
+```
+→
+```
+[SUP-4821] CO2 alerts in rooms 4B & 4C
+
+Hi Maya,
+
+Room	Area	Peak CO₂
+4B	36 m²	1450 ppm
+
+To fix it:
+
+1. Extend the schedule to 9 pm.
+2. Keep the alert threshold at 1200 ppm.
+
+See the ventilation guide (https://support.example.com/guides/ventilation).
+
+--
+Jon, Ventora Support
+```
+- The table columns above are separated by real tab characters.
+- The HTML starts on its own line: text written before the tag stays on the line above (`Reply: {d.reply:html}` prints `Reply:`, then the paragraphs).
+- `:html(inline)` keeps everything on the line of the tag, blocks and table cells separated by a space and no list markers: `Reply: Hi Maya, Room Area Peak CO₂ 4B 36 m² 1450 ppm To fix it: Extend the schedule to 9 pm. Keep…`. Use it for an SMS or a one-line log field.
+- `:html(nospace)` removes the blank lines between blocks; `nostyle` is accepted.
+- Without the pre-release code, the HTML prints as XML-encoded markup (`&lt;p&gt;Hi Maya,&lt;/p&gt;`).
+- Bold, colors and images are dropped: plain text has no formatting. Full reference → `references/html-formatter.md`.
 
 ---
 

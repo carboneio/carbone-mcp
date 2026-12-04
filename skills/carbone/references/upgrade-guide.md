@@ -1,6 +1,6 @@
 # Carbone Upgrade Guide
 
-Read this file when the user asks about upgrading or migrating between Carbone versions, the `carbone-version` header, differences between v4 and v5, `templateId` vs `versionId`, LibreOffice rendering changes, breaking changes between versions, or Studio Web Component migration (`openTemplate`, `template:saved`, `template:updated` events).
+Read this file when the user asks about upgrading or migrating between Carbone versions, the `carbone-version` header, differences between v4 and v5, what changed in v5.19 (XLSX picture sizing, non-breaking thousands separator, the `:html` engine), `templateId` vs `versionId`, LibreOffice rendering changes, breaking changes between versions, or Studio Web Component migration (`openTemplate`, `template:saved`, `template:updated` events).
 
 References:
 - https://carbone.io/company/carbone-v5-news.html
@@ -113,6 +113,16 @@ studio.addEventListener('options:updated', (e) => {
 // v5.1+: { versionId, id, createdAt, expireAt, deployedAt, size, type, name, comment, tags, origin, sample }
 // v5.0:  { templateId, extension }  ← minimal object
 ```
+
+---
+
+## v5.18 → v5.19
+
+Tag syntax is unchanged. Two default behaviours changed for every template:
+- **XLSX pictures** are resized as `fillWidth` (the width of the temporary picture, proportions kept), like DOCX and PPTX. They used to be stretched to the picture: add `:imageFit(fill)` to keep the old look (`{d.logo:imageFit(fill)}`).
+- **`:formatN` and `:formatC`** write a non-breaking space (U+00A0) as thousands separator where the locale uses a space (`fr-fr` `1 234,50`). Same width and look; a system reading the text and expecting a plain space sees a different character. Import files should carry raw numbers (`csv-templates.md`).
+
+Opt-in with `{o.preReleaseFeatureIn=5019000}`: the new `:html` engine and `:html` in PPTX, XLSX, Markdown, TXT and CSV (`html-formatter.md`), raw values in MD/TXT/CSV, the quote delimiting an attribute value is escaped (`&quot;` / `&apos;`) in every template except TXT, CSV, JSON and Markdown. Templates using `5002000` or `5011000` keep their rendering; switching to `5019000` changes `:html` spacing and styles, so compare renders first.
 
 ---
 

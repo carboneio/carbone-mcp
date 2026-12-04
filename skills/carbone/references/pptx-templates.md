@@ -1,6 +1,6 @@
-# Carbone PPTX: Slide Layout Tips
+# Carbone PPTX/ODP Templates
 
-Read this file when the user designs or debugs a PowerPoint (PPTX) template: where tags work on a slide (text, speaker notes, alt text, link address, chart data sheet), what a loop repeats (table rows, bullets, shapes, chart categories, slides), why shapes below a loop do not move, table loops with totals, sort, filter, dropped rows and nested groups, splitting a long list across slides, one slide per item with an ODP template, repeating and moving shapes with `:transform` (layer order, grids, matrices, score markers), removing a row, shape, picture or chart, pictures and QR codes, `:color` in PPTX tables and shapes, or native PowerPoint charts (formatting their values).
+Read this file when the user designs or debugs a PowerPoint (PPTX) template: where tags work on a slide (text, speaker notes, alt text, link address, chart data sheet), what a loop repeats (table rows, bullets, shapes, chart categories, slides), why shapes below a loop do not move, table loops with totals, sort, filter, dropped rows and nested groups, splitting a long list across slides, one slide per item with an ODP template, repeating and moving shapes with `:transform` (layer order, grids, matrices, score markers), removing a row, shape, picture or chart, pictures and QR codes, formatted text from HTML with `:html`, `:color` in PPTX tables and shapes, or native PowerPoint charts (formatting their values).
 
 ---
 
@@ -75,6 +75,31 @@ A repeated paragraph can mix several tags and a link on part of it:
 {d.resources[i].title}  {d.resources[i].description}      ← link on the title only, address {d.resources[i].url}
 {d.resources[i+1].title}
 ```
+
+---
+
+## Formatted text from HTML: `:html` (v5.19.0+, pre-release)
+
+Add `{o.preReleaseFeatureIn=5019000}` and `:html` writes HTML as **formatted text in the text box or placeholder** of the tag: headings, native bullets, bold, colors and links, in the font of the tag paragraph. The inline CSS of the HTML wins:
+```
+STATUS UPDATE
+{d.summary:html}
+DETAILS
+Owner: {d.owner:html}
+Due: {d.dueDate:formatD(LL)}
+Acme Corporation · Confidential {o.preReleaseFeatureIn=5019000}
+```
+```json
+{ "summary": "<p><strong>Status:</strong> <span style=\"color:#1A7F4B\">On track</span></p><h3>This week</h3><ul><li>Frankfurt cluster live for <strong>3 pilot customers</strong></li><li>Data residency audit passed</li></ul><h3>Next week</h3><ul><li>Migrate 41 EU accounts with the <a href=\"https://projects.example.com/eu-region/runbook\">migration runbook</a></li></ul>",
+  "owner": "<strong>Lena Ortiz</strong>, Platform", "dueDate": "2026-12-18" }
+```
+→ "**Status:** On track" in green, the headings "This week" and "Next week" each followed by native bullets, a clickable "migration runbook", then `Owner: **Lena Ortiz**, Platform` on one line.
+
+- Text around inline HTML stays on its line (`Owner: {d.owner:html}`); several `:html` tags in one paragraph each start a new line.
+- Size the text box for the longest HTML: a longer text overflows the slide, nothing moves or shrinks.
+- HTML tables become lines aligned with tab stops: for a real table, loop over a table of the template. HTML images are left out: use a picture placeholder.
+- A tag inside a bullet of the template keeps the HTML in that bullet; the HTML's lists nest one level below.
+- `headingtheme`, `tabletheme` and the other theme options are ignored; `nospace`, `nostyle` and `inline` work. ODP gives the same result. Without the pre-release code, the HTML code prints as text. Reference → `html-formatter.md`.
 
 ---
 

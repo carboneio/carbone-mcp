@@ -1,6 +1,6 @@
 # Carbone Markdown Templates Reference
 
-Read this file when the user asks about Markdown templates: file name and type detection, how values and Markdown characters are inserted, styling a Markdown report with a Word/LibreOffice style template (`{o.styleSource}`: heading, body and table styles, page size, margins, header, footer), loops in tables, lists and paragraphs, conditions, pictures, barcodes, charts, colors with `<p>`/`<div>` styles, hyperlinks, `:html` in Markdown, translations, comments, limitations, or output formats (PDF, DOCX, ODT, PNG, JPG, MD).
+Read this file when the user asks about Markdown templates: file name and type detection, how values and Markdown characters are inserted, styling a Markdown report with a Word/LibreOffice style template (`{o.styleSource}`: heading, body and table styles, page size, margins, header, footer), loops in tables, lists and paragraphs, conditions, pictures, barcodes, charts, colors with `<p>`/`<div>` styles, hyperlinks, `:html` (HTML from an editor or AI written as Markdown with `{o.preReleaseFeatureIn=5019000}`), Markdown in the data, translations, comments, limitations, or output formats (PDF, DOCX, ODT, PNG, JPG, MD).
 
 Version: 5.0+ | Output: PDF, DOCX, ODT, PNG, JPG, MD; without `convertTo` the report stays Markdown
 
@@ -15,7 +15,7 @@ Version: 5.0+ | Output: PDF, DOCX, ODT, PNG, JPG, MD; without `convertTo` the re
 - [Charts](#charts-enterprise-v5130)
 - [Colors](#colors)
 - [Hyperlinks](#hyperlinks)
-- [Inject HTML: `:html`](#inject-html-html)
+- [HTML: `:html`](#html-html)
 - [Translations and comments](#translations-and-comments)
 - [Limitations](#limitations)
 
@@ -33,7 +33,7 @@ Your email address is: {d.user.email}
 `{"user": {"firstName": "John", "lastName": "Doe", "email": "john.doe@carbone.io"}}` → `# Welcome, John Doe!` / `Your email address is: john.doe@carbone.io`
 
 - **Keep the `.md` file name, and start the file with text, not `<`.** Carbone recognizes a Markdown template by its extension, but a first line such as `<!-- note -->`, `<img>` or `<div>` makes it read the file as XML (`Format "xml" can't be converted to "pdf"`). A template sent without a file name is read as plain text on Carbone Cloud: converted to PDF, its `#`, `**` and `|` print as raw characters.
-- **Values are inserted as written.** Carbone escapes `<`, `>` and `&` (`&lt;` `&gt;` `&amp;`), not the Markdown characters: `*`, `_`, `#` or `|` in a value are read as Markdown at conversion. For example, `{d.isUrgent:ifEQ(true):show('**HIGH**')}` prints **HIGH** in bold, and a `|` in a table-cell value splits the cell.
+- **Values are inserted as written.** Carbone escapes `<`, `>` and `&` (`&lt;` `&gt;` `&amp;`) unless the template has `{o.preReleaseFeatureIn=5019000}` (v5.19.0+, values then print as they are), and never the Markdown characters: `*`, `_`, `#` or `|` in a value are read as Markdown at conversion. For example, `{d.isUrgent:ifEQ(true):show('**HIGH**')}` prints **HIGH** in bold, and a `|` in a table-cell value splits the cell.
 - Works: substitutions, loops, conditions (inline and blocks), formatters, translations, pictures, barcodes, charts, hyperlinks, `:html`. Not available: see [Limitations](#limitations).
 
 ---
@@ -216,15 +216,49 @@ Tags work in the address and the text of a Markdown link; static text and tags m
 
 ---
 
-## Inject HTML: `:html`
+## HTML: `:html`
 
-Without `:html`, `<` and `>` of a value are escaped and the HTML prints as text. With it, the HTML string is inserted as is in the Markdown, which accepts HTML (no `:html` option, no pre-release flag), and rendered at conversion:
+With `{o.preReleaseFeatureIn=5019000}` (v5.19.0+, beta), `:html` writes HTML as **Markdown syntax**: headings, lists, task lists, quotes, links, images `![alt](url)`, fenced code blocks with their language, tables and superscripts. No raw HTML is left, so the PDF or DOCX converted from the template (with its [style template](#style-template-ostylesource)) formats it like the rest of the document:
 ```markdown
-### Engine
+# {d.title}{o.preReleaseFeatureIn=5019000}
 
-{d.richText:html}
+*{d.product}, updated {d.updatedAt}*
+
+{d.body:html}
 ```
-`"richText": "<p>The engine is <u>powered</u> by <b>liquid oxygen</b>.</p>"` → the `<p>…</p>` is written unchanged in the Markdown. Markdown in the data (`**x**`) is inserted as is too, without `:html`.
+```json
+{ "title": "Rotate an API key", "product": "Quillbase", "updatedAt": "2026-11-18",
+  "body": "<h2>Before you start</h2><p>Rotate a key <b>every 90 days</b>. Read the <a href=\"https://docs.example.com/key-policy\">key policy</a> first.</p><h2>Steps</h2><ul><li><input type=\"checkbox\" checked> Create the new key</li><li><input type=\"checkbox\"> Revoke the old key</li></ul><pre><code class=\"language-bash\">curl https://api.example.com/v2/ping</code></pre><h2>Key lifetime</h2><table><thead><tr><th>Plan</th><th>Lifetime</th></tr></thead><tbody><tr><td>Team</td><td>90 days</td></tr></tbody></table>" }
+```
+→
+````markdown
+# Rotate an API key
+
+*Quillbase, updated 2026-11-18*
+
+## Before you start
+
+Rotate a key **every 90 days**. Read the [key policy](https://docs.example.com/key-policy) first.
+
+## Steps
+
+- [x] Create the new key
+- [ ] Revoke the old key
+
+```bash
+curl https://api.example.com/v2/ping
+```
+
+## Key lifetime
+
+| Plan | Lifetime |
+| --- | --- |
+| Team | 90 days |
+````
+- Put the tag alone in its paragraph: blocks are separated by a blank line. `:html(inline)` keeps everything in the sentence, blocks separated by a space; `nostyle` drops the inline CSS.
+- With the same code, plain values print as they are (no `&amp;`), so **Markdown written in the data** (`**Premium**`, LLM output) is rendered at conversion without any formatter.
+- Without the pre-release code, the HTML prints as escaped text (`&lt;p&gt;…`), like TXT.
+- Full reference (options, elements, CSS) → `html-formatter.md`.
 
 ---
 

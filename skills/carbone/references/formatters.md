@@ -36,7 +36,7 @@ Example cells read: tag with JSON input → output. Inputs are written as JSON, 
 | `:printJSON` | v4.23.0+ | Stringify object/array to JSON string | `{d.ids:printJSON}` with `[1,2]` → `"[1,2]"` |
 | `:unaccent` | v1.1.0+ | Remove accents | `{d.name:unaccent}` with `"crème"` → `"creme"` |
 | `:convCRLF` | v4.1.0+ | Convert `\n`/`\r\n` to document line breaks | Supported in DOCX/PPTX/ODT/ODP/ODS and XLSX (v5.17.0+). In an XLSX cell the breaks show only when the cell's **Wrap text** option is enabled. Not needed in TXT/CSV: line breaks in values print as is |
-| `:html` | v3.0.0+ ENTERPRISE, use v5+ | Render HTML string as native document formatting. Exists since v3, but most of the supported elements, the parser fixes and the themes arrived in v5, so recommend v5 or later. Templates: ODT, DOCX; in HTML and Markdown templates it only turns off escaping (the string is inserted as is, no option or flag needed). Headings/tables need `{o.preReleaseFeatureIn=5002000}`, the richer elements need `5011000`. Full reference → `references/advanced-features.md` "`:html` Formatter: Full Reference" | `{d.richContent:html}` |
+| `:html(options?)` | v3.0.0+ ENTERPRISE, use v5+ | Render an HTML string as native content. DOCX, ODT; with `{o.preReleaseFeatureIn=5019000}` (v5.19.0+) also PPTX, ODP, XLSX, ODS (rich text in a cell), MD (Markdown syntax), TXT and CSV (plain text, one line in CSV), plus inline CSS and the template's styles. In HTML templates it only turns off escaping (no flag). Options: `inline`, `nospace`, `nostyle`, `headingtheme`, `quotetheme`, `tabletheme`, `oltheme`, `ultheme`, `codetheme`, `pretheme`. Without `5019000`: headings need `5002000`, the richer elements `5011000`. Full reference → `references/html-formatter.md` | `{d.richContent:html}`, `{d.terms:html(nospace,oltheme:Legal List)}` |
 | `:substr(begin, end, wordMode)` | v4.18.0+ | Slice string | `{d.code:substr(0,3)}` with `"foobar"` → `"foo"` |
 | `:split(delimiter)` | v4.12.0+ | Split string into array | `{d.tags:split(',')}` with `"a,b,c"` → `["a","b","c"]` |
 | `:padl(targetLength, padString)` | v3.0.0+ | Left-pad string. `targetLength` max 10,000, a larger value is rejected (v5.14.4+). Never cuts a longer value: chain `:substr(0, n)` first. A missing value stays empty: chain `:ifEM:show('')` first (`txt-templates.md`) | `{d.id:padl(4,'0')}` with `"3"` → `"0003"` |
@@ -55,7 +55,7 @@ Example cells read: tag with JSON input → output. Inputs are written as JSON, 
 
 | Formatter | Version | Description | Example |
 |---|---|---|---|
-| `:formatN(precision, acc)` | v1.2.0+ | Format number using `lang` option for separators. `precision` max 40, a larger value is rejected (v5.14.4+). `acc` (v5.18.0+) writes negatives in parentheses (see "Accounting format" below) | `{d.price:formatN()}` with `1000.456` → `"1,000.456"` (`lang:"en-us"`) |
+| `:formatN(precision, acc)` | v1.2.0+ | Format number using `lang` option for separators. Since v5.19.0 the thousands separator is a **non-breaking space** (U+00A0) where the locale uses a space (`fr-fr` `1 234,50`), so a number never breaks across lines (same width and look). For import files, print the raw number instead (`csv-templates.md`). `precision` max 40, a larger value is rejected (v5.14.4+). `acc` (v5.18.0+) writes negatives in parentheses (see "Accounting format" below) | `{d.price:formatN()}` with `1000.456` → `"1,000.456"` (`lang:"en-us"`) |
 | `:round(precision)` | v1.2.0+ | Round correctly, not like toFixed (see "Rounding" below) | `{d.price:round(1)}` with `1.05` → `1.1` |
 | `:add(value)` | v1.2.0+ | Add two numbers | `{d.price:add(2)}` with `1000.4` → `1002.4` |
 | `:sub(value)` | v1.2.0+ | Subtract | `{d.price:sub(2)}` with `1000.4` → `998.4` |
@@ -91,7 +91,7 @@ Only `+`, `*`, `-`, `/` are allowed, without extra parentheses. `*` and `/` have
 
 | Formatter | Version | Description |
 |---|---|---|
-| `:formatC(precisionOrFormat, targetCurrencyOrAcc)` | v1.2.0+ | Format as currency using `lang` + `currency` options. `precision` max 40 (v5.14.4+). The second argument is a target currency code, or `acc` (v5.18.0+) for negatives in parentheses (see "Accounting format" below) |
+| `:formatC(precisionOrFormat, targetCurrencyOrAcc)` | v1.2.0+ | Format as currency using `lang` + `currency` options. Thousands separator: non-breaking space since v5.19.0, like `:formatN`; the space before the currency symbol is unchanged. `precision` max 40 (v5.14.4+). The second argument is a target currency code, or `acc` (v5.18.0+) for negatives in parentheses (see "Accounting format" below) |
 | `:convCurr(target, source)` | v1.2.0+ | Convert from one currency to another |
 
 **`:formatC` format codes**: `'M'` = currency name in words, `'L'` = symbol + amount, `'LL'` = amount + currency name.
@@ -113,7 +113,7 @@ Only `+`, `*`, `-`, `/` are allowed, without extra parentheses. `*` and `/` have
 {d.amount:formatC(LL, acc)}  // -1000.456 > "(1,000.46 dollars)"
 {d.amount:formatC(0, acc)}   // -1000.456 > "($1,000)"
 ```
-With `lang:"fr-fr"` and EUR: `formatN(2, acc)` → `"(1 234,50)"`, `formatC(L, acc)` → `"(1 234,50 €)"`. In XLSX the cell becomes text; to keep a number, use `:formatN` with the cell format `#,##0.00;(#,##0.00)` (→ `xlsx-tips.md`). In ODS, `acc` is ignored.
+With `lang:"fr-fr"` and EUR: `formatN(2, acc)` → `"(1 234,50)"`, `formatC(L, acc)` → `"(1 234,50 €)"`. In XLSX the cell becomes text; to keep a number, use `:formatN` with the cell format `#,##0.00;(#,##0.00)` (→ `xlsx-templates.md`). In ODS, `acc` is ignored.
 
 **`:convCurr` examples** (same options):
 ```
@@ -459,7 +459,7 @@ Used to compute aggregates over arrays. Can be used standalone (outside loop) or
 When `display = 'Other'` → prints `otherText`. When `display = '901 Gass Blvd'` → condition false, no `:elseShow`, so the original `'901 Gass Blvd'` passes through. Equivalent to `:ifEQ('Other'):show(..otherText):elseShow(.display)` without restating the input path.
 **Caveat**: chains render nothing on no-match. In a chain like `{d.currency:ifEQ(USD):show($):ifEQ(EUR):show(€)}`, nothing is printed when no condition matches. Each `:show` consumes the marker for the next condition, so the fallthrough applies to a single conditional only.
 
-**`:drop` / `:keep` elements**: `'row'` `'col'` `'p'` `'img'` `'table'` `'chart'` `'shape'` `'slide'` `'item'` `'sheet'` `'h'` `'div'` `'span'`. The `n` argument (drop/keep N consecutive) works with `'p'` and `'row'` only. Per-format support: ODS → `col`/`row`/`img`/`sheet`. XLSX → `row`/`col`. PPTX → `col`/`row`/`img`/`p`/`shape`/`chart`/`table`. HTML → `table`/`col`/`row`/`p`/`div`/`span`. DOCX/ODT → all elements.
+**`:drop` / `:keep` elements**: `'row'` `'col'` `'p'` `'img'` `'table'` `'chart'` `'shape'` `'slide'` `'item'` `'sheet'` `'h'` `'div'` `'span'`. The `n` argument (drop/keep N consecutive) works with `'p'` and `'row'` only. Per-format support: ODS → `col`/`row`/`img`/`sheet`. XLSX → `row`/`col`/`img` (`img` v5.19.0+). PPTX → `col`/`row`/`img`/`p`/`shape`/`chart`/`table`. HTML → `table`/`col`/`row`/`p`/`div`/`span`. DOCX/ODT → all elements.
 
 Note: no formatters can be chained after `drop`, `keep`, `hideBegin`, `hideEnd`, `showBegin`, `showEnd`.
 
@@ -521,9 +521,9 @@ Tags using `:set` print **nothing**. Execution order is guaranteed within same d
 
 | Formatter | Version | Description |
 |---|---|---|
-| `:mergeCell(parent…)` | v5.18.0+ | XLSX only. Merge the consecutive cells of a column that have the same value into one vertically merged cell: `{d.products[i].category:mergeCell}`. Optional parents merge only within a group: `:mergeCell(.country, .region)`. Must be the last formatter; no pre-release tag needed. Details → `xlsx-tips.md` "Merged cells in a loop" |
+| `:mergeCell(parent…)` | v5.18.0+ | XLSX only. Merge the consecutive cells of a column that have the same value into one vertically merged cell: `{d.products[i].category:mergeCell}`. Optional parents merge only within a group: `:mergeCell(.country, .region)`. Must be the last formatter; no pre-release tag needed. Details → `xlsx-templates.md` "Merged cells in a loop" |
 | `:formatR` | v5.0.4+ | Format a country/region code (in the data) to a human-readable name in the report's language. Accepts ISO 3166-1 Alpha-3 (`FRA`), Alpha-2 (`FR`), or Numeric (`250`). Example: `{d.countryCode:formatR}` |
-| `:imageFit(option)` | v3.2.0+ ENTERPRISE | Resize replacement image to placeholder (DOCX/ODT/PPTX). `fillWidth` (default), `contain`, `fill` |
+| `:imageFit(option)` | v3.2.0+ ENTERPRISE | Resize replacement image to placeholder (DOCX/ODT/PPTX, XLSX since v5.19.0). `fillWidth` (default; XLSX used to stretch, `fill` restores it), `contain`, `fill`. Not in HTML/Markdown templates (size the `<img>`) |
 | `:autoOrient` | v5.6.0+ ENTERPRISE | Auto-rotate a JPEG image according to its EXIF orientation (camera/smartphone). DOCX only. Use before `:imageFit` (compatible with `contain` and `fillWidth`, not with `fill`). Non-JPEG images are ignored. Example: `{d.photo:autoOrient:imageFit(contain)}` |
 | `:barcode(type, options?)` | v3.4.6+ ENTERPRISE | Insert barcode/QR as image. Write in the alt-text of a placeholder image (DOCX/ODT/PPTX/XLSX/…) or in `<img src="">` for HTML and Markdown templates (Markdown: v5.13.0+). `type`: `qrcode`, `code128`, `ean13`, `ean8`, `pdf417`, and 100+ others. `svg:true` for vector output. Options (second arg, `key:value` pairs): `width`, `height`, `scale` (1 to 10), `includetext`, `textsize`, `textxalign` (left/center/right/justify), `textyalign` (below/center/above), `rotate` (N/R/L/I), `barcolor` (#RRGGBB), `textcolor` (#RRGGBB), `backgroundcolor` (#RRGGBB), `eclevel` (L/M/Q/H, QR only). `scale` defaults to 3. Limits (v5.14.4+): `width`/`height` max 1,000 mm and `textsize` max 100 pt (a bigger value is ignored, not reduced); above 25 million pixels (`scale` included) the barcode is replaced by the error image |
 | `:chart` | v4.0+ ENTERPRISE | Inject an ECharts v5 chart as an image. Write in the alt-text of a placeholder image (DOCX/ODT/PPTX/XLSX/…) or in `<img src="">` for HTML and Markdown templates (Markdown: v5.13.0+). JSON must contain a full ECharts config with `type:"echarts@v5a"` |

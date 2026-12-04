@@ -7,15 +7,15 @@ description: >
   aliases, and mapping a JSON dataset onto a template. Trigger on: the tag syntax {d.} {c.} {#alias}
   {$alias} {t()} {o.} or any :formatter chain; a template error such as a missing [i+1]; whether a
   format supports a feature or what it converts to; filling a PDF form (AcroForm); adding a chart,
-  barcode or dynamic image to a document; writing a number or an amount in words; dynamic Excel
-  formulas or merged cells; a CSV/XML export, ZPL label or InDesign layout; upgrading between Carbone versions;
-  and any request to build an invoice, contract or report from JSON, mail-merge data into a document,
-  fill a template with data, or convert a document (HTML or Markdown to PDF, DOCX to PDF).
+  barcode or dynamic image; rendering HTML or rich text from an editor or AI (:html); writing an amount
+  in words; dynamic Excel formulas or merged cells; a CSV/XML export, ZPL label or InDesign layout;
+  upgrading Carbone; and any request to build an invoice, contract or report from JSON, mail-merge data
+  into a document, or convert a document (HTML or Markdown to PDF, DOCX to PDF).
 license: Apache-2.0
 metadata:
   author: carboneio
-  version: "2.3.0"
-  carbone_version: "5.18.0"
+  version: "2.4.0"
+  carbone_version: "5.19.1"
   repository: https://github.com/carboneio/carbone-agent-plugin
 ---
 
@@ -46,7 +46,7 @@ Carbone is a **declarative** templating engine. You provide a template (DOCX, XL
 | `{o.option=value}` | Carbone in-template option (removed from output) |
 
 ### Special `{o.}` options
-Common: `{o.timezone=Europe/Paris}` `{o.lang=en-US}` `{o.converter=L}` `{o.useHighPrecisionArithmetic=true}` `{o.exportFormattedValuesAsText=true}` (XLSX only) `{o.hardRefresh=true}` (force converter even when input/output format match — useful for XLSX formula refresh) `{o.preReleaseFeatureIn=VERSION}` (opt-in pre-release features — e.g. `5018000`: XLSX formulas, merged cells, charts and pivot tables follow loop rows).
+Common: `{o.timezone=Europe/Paris}` `{o.lang=en-US}` `{o.converter=L}` `{o.useHighPrecisionArithmetic=true}` `{o.exportFormattedValuesAsText=true}` (XLSX only) `{o.hardRefresh=true}` (force converter even when input/output format match — useful for XLSX formula refresh) `{o.preReleaseFeatureIn=VERSION}` (opt-in pre-release features — e.g. `5018000`: XLSX formulas, merged cells, charts and pivot tables follow loop rows; `5019000`: the new `:html` engine, in more formats, and raw values in MD/TXT/CSV).
 Full in-template option list → `references/in-template-options.md`.
 
 ---
@@ -170,7 +170,7 @@ For the **complete formatter reference**, read `references/formatters.md`.
 
 **Text**: `:lowerCase` `:upperCase` `:ucFirst` `:ucWords` `:prepend(text)` `:append(text)` `:replace(old,new)` `:substr(start,end)` `:ellipsis(max)` `:convCRLF` `:html` `:print(msg)` `:t`
 
-**Number**: `:formatN(precision, acc)` (uses `lang` option for separators; `acc` = negatives in parentheses, v5.18.0+) `:add(x)` `:sub(x)` `:mul(x)` `:div(x)` `:mod(x)` `:abs` `:round(n)` `:ceil` `:floor`
+**Number**: `:formatN(precision, acc)` (uses `lang` option for separators, a space separator is non-breaking since v5.19.0; `acc` = negatives in parentheses, v5.18.0+) `:add(x)` `:sub(x)` `:mul(x)` `:div(x)` `:mod(x)` `:abs` `:round(n)` `:ceil` `:floor`
 
 **Math formula** — formatters accept simple expressions (no parentheses, `*`/`/` before `+`/`-`):
 ```
@@ -212,7 +212,7 @@ Switch-case pattern:
   ... content hidden if cancelled ...
 {d.status:hideEnd}
 ```
-Recommendation: use only line breaks (`Shift+Enter`) between Begin/End tags — or, in DOCX and IDML, end each tag's paragraph with it (`references/docx-tips.md`) — to avoid extra blank lines. In CSV/TXT, put both tags at the start of lines or both at the end (`references/txt-templates.md`).
+Recommendation: use only line breaks (`Shift+Enter`) between Begin/End tags — or, in DOCX and IDML, end each tag's paragraph with it (`references/docx-templates.md`) — to avoid extra blank lines. In CSV/TXT, put both tags at the start of lines or both at the end (`references/txt-templates.md`).
 
 ### 6c. Smart conditions — drop/keep elements (ENTERPRISE, v4+)
 Drops the containing document element when condition is true. The tag prints **nothing**.
@@ -221,7 +221,7 @@ Drops the containing document element when condition is true. The tag prints **n
 ```
 Elements: `row` `col` `p` `img` `table` `chart` `shape` `slide` (ODP) `item` (ODP/ODT) `sheet` (ODS) `h` (ODT) `div` (HTML) `span` (HTML).
 Drop N consecutive: `{d.text:ifEM():drop(row, 3)}` — works for `p` and `row`, not `col`. One `:drop(col)` per column only. Use `:keep` for the inverse.
-Format limits: ODS → `col`/`row`/`img`/`sheet` only. XLSX → `row`/`col` only. PPTX → `col`/`row`/`img`/`p`/`shape`/`chart`/`table`. HTML → `table`/`col`/`row`/`p`/`div`/`span`. **Not in CSV, TXT, XML, SVG, IDML, ODG or Markdown templates** (`Formatter "drop" does not exist`): use a conditional block (§6b) or a loop filter.
+Format limits: ODS → `col`/`row`/`img`/`sheet` only. XLSX → `row`/`col`/`img` (`img` v5.19.0+). PPTX → `col`/`row`/`img`/`p`/`shape`/`chart`/`table`. HTML → `table`/`col`/`row`/`p`/`div`/`span`. **Not in CSV, TXT, XML, SVG, IDML, ODG or Markdown templates** (`Formatter "drop" does not exist`): use a conditional block (§6b) or a loop filter.
 
 ### 6d. Logical operators
 `:ifEQ(v)` `:ifNE(v)` `:ifGT(v)` `:ifGTE(v)` `:ifLT(v)` `:ifLTE(v)` `:ifIN(v)` `:ifNIN(v)` `:ifEM()` `:ifNEM()` `:ifTE(type)`
@@ -286,7 +286,7 @@ Insert a placeholder image in the template, then write the Carbone tag in the im
 ```
 Supports public URLs and Base64 Data URIs. Templates: DOCX, XLSX, PPTX, ODT, ODS, ODP, ODG, HTML, Markdown (PDF as output only — a PDF form template has no pictures).
 
-**`:imageFit(option)`** — controls how the replacement image is resized to fit the placeholder (DOCX, PPTX, ODT — XLSX always stretches it to the placeholder; in HTML/Markdown it stops the render, size the `<img>` instead):
+**`:imageFit(option)`** — controls how the replacement image is resized to fit the placeholder (DOCX, PPTX, ODT, XLSX since v5.19.0 — earlier XLSX stretched it; in HTML/Markdown it stops the render, size the `<img>` instead):
 - `fillWidth` (default) — fills the full width while keeping aspect ratio
 - `contain` — fits within the placeholder box while keeping aspect ratio
 - `fill` — stretches to fill the entire placeholder box
@@ -316,8 +316,7 @@ Carbone supports 107 barcode types. If the barcode value is missing or invalid, 
 For full scope/type tables, limitations, and the `{bindColor}` tag (legacy) → read `references/advanced-features.md`.
 
 ### 8d. HTML content rendering (ENTERPRISE, v5+)
-`:html` renders an HTML string as native document formatting in ODT and DOCX templates (PDF reached via conversion); in HTML and Markdown templates it only turns off escaping and inserts the string as is. Quick example: `{d.richContent:html}` or `{d.notes:convCRLF:html}` (convert `\n` to `<br>` first).
-Basic text, lists, links and images work out of the box; headings and tables need `{o.preReleaseFeatureIn=5002000}` and the richer elements need `5011000`. For the element list, CSS, options and themes (`tabletheme`, `headingtheme`, `quotetheme`), page breaks, entities, and common patterns → `references/advanced-features.md` "`:html` Formatter: Full Reference".
+`:html` renders a value that holds HTML as native content: `{d.richContent:html}`, `{d.notes:convCRLF:html}`. Add `{o.preReleaseFeatureIn=5019000}` (v5.19.0+) for the current engine: the HTML takes the template's styles (paragraph, Heading 1–6, Hyperlink; inline CSS wins), with options `inline` `nospace` `nostyle` and themes `headingtheme` `quotetheme` `tabletheme` `oltheme` `ultheme` `codetheme` `pretheme` — native content in DOCX/ODT, formatted text in PPTX/ODP, rich text in an XLSX/ODS cell, Markdown syntax in MD, plain text in TXT and CSV (one line). Without it: DOCX/ODT only (headings need `5002000`, richer elements `5011000`). In HTML templates it only stops escaping. Full reference → `references/html-formatter.md`.
 
 ### 8e. Hyperlinks (ENTERPRISE, v3+)
 Set the URL of a hyperlink (in your editor) to a Carbone tag, e.g. `{d.url}`. Works in DOCX, XLSX, PPTX, ODT, ODS, ODP, ODG, HTML, Markdown, IDML. Use `:defaultURL('fallback')` if the URL may be invalid. Edge cases (XLSX syntax, mixed URLs) → `references/advanced-features.md`.
@@ -352,7 +351,7 @@ Marks a signature field; the tag prints nothing. Render to PDF with the `carbone
 
 ### 8i. Transform / move shapes (ENTERPRISE, v5+ / v4.22.11+ with `{o.preReleaseFeatureIn=4022011}`)
 Move a shape or picture on the X or Y axis in PPTX/ODP/ODT, from its alt text or its text (prints nothing; positive = right/down): `{d.offset:transform(x, cm)}`. Units: `cm`, `mm`, `in` (or `inch`), `pt`. Never on a line or a group (render error).
-Repeated shapes and layer order → `references/pptx-tips.md`; full rules → `references/advanced-features.md`.
+Repeated shapes and layer order → `references/pptx-templates.md`; full rules → `references/advanced-features.md`.
 
 ### 8j. SVG templates (v5+)
 Write tags in SVG text and attributes (`fill`, `transform`, `<image href>`), loop over groups, recolor shapes by id with `:svgUpdate`/`:svgSelectiveUpdate` (ENTERPRISE) in a comment, convert to PNG/JPG/WebP/PDF. Full guide → `references/svg-templates.md`.
@@ -361,7 +360,7 @@ Write tags in SVG text and attributes (`fill`, `transform`, `<image href>`), loo
 ODT editable text fields and clickable checkboxes (LibreOffice only). Checkbox alternatives that work in any format: `{d.value:ifEQ(true):show(☑):elseShow(☐)}` (unicode) or emoji. Full setup steps → `references/advanced-features.md`.
 
 ### 8l. Native Charts (ENTERPRISE, v4+)
-Four chart types: native DOCX/PPTX charts (loop tags in the embedded Excel sheet), native XLSX charts whose series cover the loop rows (they grow with `{o.preReleaseFeatureIn=5018000}`, `references/xlsx-tips.md`), ODT/LibreOffice charts (`{bindChart(refValue) = d.tag}` in the Data Table), and ECharts via `:chart` formatter in the alt text of a placeholder image — or in `<img src="">` for HTML and Markdown templates (Markdown since v5.13.0). If the chart config is missing or malformed, Carbone inserts a default SVG (square with a cross). For full syntax and examples → read `references/advanced-features.md`.
+Four chart types: native DOCX/PPTX charts (loop tags in the embedded Excel sheet), native XLSX charts whose series cover the loop rows (they grow with `{o.preReleaseFeatureIn=5018000}`, `references/xlsx-templates.md`), ODT/LibreOffice charts (`{bindChart(refValue) = d.tag}` in the Data Table), and ECharts via `:chart` formatter in the alt text of a placeholder image — or in `<img src="">` for HTML and Markdown templates (Markdown since v5.13.0). If the chart config is missing or malformed, Carbone inserts a default SVG (square with a cross). For full syntax and examples → read `references/advanced-features.md`.
 
 > **Missing/invalid image or barcode/chart value**: Carbone always inserts a default SVG placeholder (square with a cross). Use `{d.field:ifEM():drop(img)}` in the same alt-text to remove the element entirely when the value is absent.
 
@@ -385,15 +384,15 @@ Only the font style and size of the **first `{` character** applies to the outpu
 ### Template type choice
 - **PDF with high styling control**: use HTML — full CSS, paper size and margins via `<carbone-pdf-options>`, one header/footer for every page via `<carbone-pdf-header>`/`<carbone-pdf-footer>`; no JavaScript runs (charts → `:chart`)
 - **PDF from a document template**: use DOCX or ODT — better pagination, text overflow handling
-- **Presentations**: PPTX uses absolute positioning — shapes below a looped table or list don't move, a loop on shapes repeats them at the same place (move each copy with `:transform`), and loops can't create slides or table columns (split a long list across slides with index filters such as `[i+1, i<10]`, or use an ODP template rendered with `"convertTo": "pptx"` — `references/pptx-tips.md`)
-- **Spreadsheets**: Excel recalculates the formulas when it opens the report; end a tag with `:formatN`, alone in its cell, so it outputs a native number, not a string — this is also how percentage/currency/accounting/date cell formats apply (`:formatN` is the only way to force native-number output in XLSX/ODS; a cell mixing text and tags, `:formatC`, `:formatD` and `:formatN(2, acc)` write text; see `references/xlsx-tips.md`). ODS can generate one sheet per array item via aliases in the sheet tab names — XLSX cannot (convert the ODS report to XLSX)
+- **Presentations**: PPTX uses absolute positioning — shapes below a looped table or list don't move, a loop on shapes repeats them at the same place (move each copy with `:transform`), and loops can't create slides or table columns (split a long list across slides with index filters such as `[i+1, i<10]`, or use an ODP template rendered with `"convertTo": "pptx"` — `references/pptx-templates.md`)
+- **Spreadsheets**: Excel recalculates the formulas when it opens the report; end a tag with `:formatN`, alone in its cell, so it outputs a native number, not a string — this is also how percentage/currency/accounting/date cell formats apply (`:formatN` is the only way to force native-number output in XLSX/ODS; a cell mixing text and tags, `:formatC`, `:formatD` and `:formatN(2, acc)` write text; see `references/xlsx-templates.md`). ODS can generate one sheet per array item via aliases in the sheet tab names — XLSX cannot (convert the ODS report to XLSX)
 - **An existing fillable form you cannot rebuild**: use the PDF itself as the template — form filling only (`references/pdf-templates.md`)
 - **Data files and design-tool layouts**: CSV or TXT for import files, fixed-width records, receipts and ZPL labels (`references/csv-templates.md`, `references/txt-templates.md`); XML for e-invoices and payment files (`references/xml-templates.md`); SVG for an image or one-page PDF drawn in a design tool (`references/svg-templates.md`); IDML for InDesign layouts, output IDML only (`references/idml-templates.md`)
 
 Known input formats: PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP, HTML, MD, CSV, TXT, XML, SVG, ODG, IDML — plus any other XML-based or text file (see the format-agnostic principle above). All support the core language; enterprise features are format-specific and vary a lot — check `references/format-support.md` before promising images, colors, `:html`, charts or barcodes in a given format.
 
 ### XLSX/ODS — formula rules
-Carbone tags and Excel formulas must be in **separate cells**. XLSX + `{o.preReleaseFeatureIn=5018000}` (v5.18.0+): formulas, merged cells, conditional formatting, tables, charts and pivot tables follow the loop rows like an Excel row insertion — draw ranges over the `[i]` and `[i+1]` rows, plus the header row for a table or pivot source (`=SUM(D4:D5)` becomes `=SUM(D4:D13)`, a table `A3:F5` becomes `A3:F13`). ODS, or XLSX without the tag: use aggregators `{d.items[].qty:aggSum:formatN}` or `INDIRECT`+`ROW`. `{d.rows[i].country:mergeCell}` merges identical consecutive values of a column (XLSX only, no tag needed). Details → `references/xlsx-tips.md`.
+Carbone tags and Excel formulas must be in **separate cells**. XLSX + `{o.preReleaseFeatureIn=5018000}` (v5.18.0+): formulas, merged cells, conditional formatting, tables, charts and pivot tables follow the loop rows like an Excel row insertion — draw ranges over the `[i]` and `[i+1]` rows, plus the header row for a table or pivot source (`=SUM(D4:D5)` becomes `=SUM(D4:D13)`, a table `A3:F5` becomes `A3:F13`). ODS, or XLSX without the tag: use aggregators `{d.items[].qty:aggSum:formatN}` or `INDIRECT`+`ROW`. `{d.rows[i].country:mergeCell}` merges identical consecutive values of a column (XLSX only, no tag needed). Details → `references/xlsx-templates.md`.
 
 ### Removing the trailing comma/separator in a loop
 Place the separator in its own paragraph alongside a drop tag. The tag drops that paragraph only for the last item (`i=-1`); for all earlier items the paragraph is kept:
@@ -415,7 +414,7 @@ In CSV, TXT, XML, SVG, IDML and Markdown (no `:drop`) these joins are the way: a
 `:drop` is simpler, cleaner, and removes the element without leaving empty space. Use `hideBegin/hideEnd` only when you need to hide large multi-element blocks.
 
 ### Paragraphs holding only silent tags
-In DOCX, ODT and text formats, a paragraph or line holding only `:set`, `{#alias}`, `{bindColor}` or `{o.}` tags stays as an empty line. Write them at the start or end of a line that prints, or, in DOCX, end the paragraph with `{d:ifNEM:drop(p)}` (`references/docx-tips.md`).
+In DOCX, ODT and text formats, a paragraph or line holding only `:set`, `{#alias}`, `{bindColor}` or `{o.}` tags stays as an empty line. Write them at the start or end of a line that prints, or, in DOCX, end the paragraph with `{d:ifNEM:drop(p)}` (`references/docx-templates.md`).
 
 ### Loop iterator casing
 Use lowercase `i` for loop iterators — `{d.array[i].field}` / `{d.array[i+1]}`. Carbone also accepts uppercase `I`, but lowercase is the convention in all official documentation and avoids confusion with alias names.
@@ -480,15 +479,16 @@ Read these when the user's question goes beyond what SKILL.md covers:
 - `references/loops-advanced.md` — bidirectional loops, sorting, distinct, lookup/JOIN, parallel loops, primitive/nested arrays, object attribute search, row repetition. Read when user asks about sorting, lookup, bidirectional or parallel loops.
 - `references/set-patterns.md` — advanced `:set` patterns: dynamic URLs, type conversion, JSON restructuring, list grouping, N-column pagination, dynamic object keys. Read when user needs complex data transformation or multi-step `:set`.
 - `references/html-templates.md` — HTML templates: the XHTML pitfall, escaping and quotes in attributes, loops on rows/lists/blocks and a table of contents, inline CSS injection, `:drop`/`:keep` placement, `:color`, `:chart`, barcodes, hyperlinks, page breaks, `<carbone-pdf-header/footer>`, `<carbone-pdf-options>`. Read when user asks about HTML templates, CSS, PDF options.
-- `references/markdown-templates.md` — Markdown templates: `.md` file name, style template (`{o.styleSource}`), loops in tables, lists and paragraphs, barcodes and charts, colors via `<p>`/`<span>` styles, limitations, convert to PDF/DOCX/ODT. Read when user asks about Markdown templates.
+- `references/markdown-templates.md` — Markdown templates: `.md` file name, style template (`{o.styleSource}`), loops in tables, lists and paragraphs, barcodes and charts, colors via `<p>`/`<span>` styles, HTML written as Markdown (`:html`), raw values with `5019000`, limitations, convert to PDF/DOCX/ODT. Read when user asks about Markdown templates.
 - `references/pdf-templates.md` — fillable PDF (AcroForm) as a template: the three tag-placement methods with a tested form, `:fill`/`:check`/`:uncheck`/`:fillField`/`:checkField`, radio buttons, unsupported features, gotchas. Read when user asks about PDF templates or filling PDF form fields.
 - `references/format-support.md` — the 15 input formats, which enterprise feature works in which, output formats, JSON templates, format-specific limitations. Read when user asks which format to use or whether a feature works in a given format.
 - `references/in-template-options.md` — all `{o.}` in-template options with descriptions and version requirements, plus how `preReleaseFeatureIn` version codes work (including v4 compatibility mode). Read when user asks about timezone, lang, converter, or pre-release flags.
-- `references/advanced-features.md` — dynamic pictures per format (tag placement, loops), barcode sizing and fonts, full `:color` reference and `{bindColor}`, `:html` options and page breaks, hyperlink edge cases, file operations, `:sign` rules and signature-block layout, `:transform`, ODT forms, native charts (DOCX chart data-sheet layout). Read when user asks about pictures, barcodes, color formatting, file operations, signatures, transform, ODT forms, or ECharts.
-- `references/xlsx-tips.md` — XLSX/ODS: tested sheet layouts (loop rows, sorted, nested and horizontal loops, `:drop(row)` placement), formulas, merged cells, conditional formatting, tables, charts, pivot tables and hyperlinks that follow loop rows (`5018000`), `:mergeCell`, native numbers vs text (cell number formats, accounting), aggregator totals, `INDIRECT`+`ROW` and `MATCH`/`INDEX` without the tag, frozen panes, pictures, page setup and sheet names in XLSX, line breaks in a cell, one sheet per item (ODS). Read when user designs an Excel template or asks about Excel loops, formulas, totals, merged cells or number formats.
-- `references/docx-tips.md` — DOCX/ODT section rules, cross-section loop values, floating text boxes, page numbers/table headers/TOC, table row loops (end row, copied formatting), horizontal-loop column widths, `:drop(col)`, paragraphs left empty by silent tags, multi-line values, list and heading-plus-table loops, one page per item, page breaks in loops, `showBegin`/`showEnd` placement, picture anchoring in loops, merged cells in loops, LibreOffice newspaper columns. Read when user asks about Word headers/footers, "missing i+1" in a header, page numbers, list or page loops, empty paragraphs left by blocks, pictures not repeating, merged cells, or horizontal repetition.
-- `references/pptx-tips.md` — PowerPoint templates: where tags go (notes, alt text, links, chart sheet), what a loop repeats, fixed positions, table totals/sort/filter/nested groups, bullet loops, splitting a list across slides, one slide per item via ODP, repeating and moving shapes with `:transform` (layer order, grids, matrices, score markers), `:drop` placement, pictures, PPTX `:color` limits, native charts (unformatted values). Read when user designs or debugs a PPTX template.
-- `references/csv-templates.md`, `references/txt-templates.md` — CSV and plain-text templates: where `[i]`/`[i+1]` go on lines, empty lines left by tags and blocks, values from outside the array, nested arrays flattened into rows, quoting commas/quotes/line breaks, numbers, dates and encoding for import files, header/trailer lines with counts and totals; TXT: fixed-width records (`:padl`/`:padr`/`:substr`), receipts, ZPL labels, SMS and emails. Read when user builds a CSV, TXT, fixed-width, receipt or ZPL template.
+- `references/html-formatter.md` — `:html`: the v5.19 engine (`5019000`), what it writes per format (DOCX, ODT, PPTX, ODP, XLSX, ODS, MD, TXT, CSV), options and themes, style priority, block vs inline, spacing, elements, CSS, lists, tables, links, images, page breaks. Read when the data holds HTML or rich text to render.
+- `references/advanced-features.md` — dynamic pictures per format (tag placement, loops, `:imageFit`), barcode sizing and fonts, full `:color` reference and `{bindColor}`, hyperlink edge cases, file operations, `:sign` rules and signature-block layout, `:transform`, ODT forms, native charts (DOCX chart data-sheet layout). Read when user asks about pictures, barcodes, color formatting, file operations, signatures, transform, ODT forms, or ECharts.
+- `references/xlsx-templates.md` — XLSX/ODS: tested sheet layouts (loop rows, sorted, nested and horizontal loops, `:drop(row)` placement), formulas, merged cells, conditional formatting, tables, charts, pivot tables and hyperlinks that follow loop rows (`5018000`), `:mergeCell`, native numbers vs text (cell number formats, accounting), aggregator totals, `INDIRECT`+`ROW` and `MATCH`/`INDEX` without the tag, frozen panes, pictures (`:imageFit`, `:drop(img)`), rich text in a cell (`:html`), page setup and sheet names in XLSX, line breaks in a cell, one sheet per item (ODS). Read when user designs an Excel template or asks about Excel loops, formulas, totals, merged cells or number formats.
+- `references/docx-templates.md` — DOCX/ODT section rules, cross-section loop values, floating text boxes, page numbers/table headers/TOC, table row loops (end row, copied formatting), horizontal-loop column widths, `:drop(col)`, paragraphs left empty by silent tags, multi-line values, list and heading-plus-table loops, one page per item, page breaks in loops, `showBegin`/`showEnd` placement, picture anchoring in loops, rich text with the template's list/table styles (`:html`), merged cells in loops, LibreOffice newspaper columns. Read when user asks about Word headers/footers, "missing i+1" in a header, page numbers, list or page loops, empty paragraphs left by blocks, pictures not repeating, merged cells, or horizontal repetition.
+- `references/pptx-templates.md` — PowerPoint templates: where tags go (notes, alt text, links, chart sheet), what a loop repeats, fixed positions, table totals/sort/filter/nested groups, bullet loops, splitting a list across slides, one slide per item via ODP, repeating and moving shapes with `:transform` (layer order, grids, matrices, score markers), `:drop` placement, pictures, formatted text from HTML (`:html`), PPTX `:color` limits, native charts (unformatted values). Read when user designs or debugs a PPTX template.
+- `references/csv-templates.md`, `references/txt-templates.md` — CSV and plain-text templates: where `[i]`/`[i+1]` go on lines, empty lines left by tags and blocks, values from outside the array, nested arrays flattened into rows, quoting commas/quotes/line breaks, numbers, dates and encoding for import files, header/trailer lines with counts and totals, `&amp;` encoding and `5019000`, HTML values as plain text (`:html`); TXT: fixed-width records (`:padl`/`:padr`/`:substr`), receipts, ZPL labels, SMS and emails. Read when user builds a CSV, TXT, fixed-width, receipt or ZPL template.
 - `references/xml-templates.md` — XML templates (e-invoices, SEPA, feeds): tags in text/attributes/comments, escaping and `"` in attributes, `:preserveCharRef`, loops and self-closing elements, nested loops with control sums, optional elements and attributes, machine dates and decimals, totals. Read when user builds an XML file, e-invoice, payment file or feed.
 - `references/svg-templates.md` — SVG templates: tags in text and attributes, loops over groups with the loop index, conditions, `<image href>` pictures, `:svgUpdate`/`:svgSelectiveUpdate` selectors, design-tool export settings, conversion to PNG/JPG/WebP/PDF. Read when user designs or debugs an SVG template.
 - `references/idml-templates.md` — Adobe InDesign (IDML) templates: where tags go (frames, threaded stories, cells, parent pages, hyperlink URLs), tags split across styles, paragraph styles and the Loop end paragraph, nested loops, lists, why table-row loops fail, conditional blocks, translations, text flow (Smart Text Reflow, badges, overset), getting a PDF. Read when user designs or debugs an InDesign/IDML template.

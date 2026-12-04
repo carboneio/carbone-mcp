@@ -6,7 +6,7 @@ Read this file when the user designs an SVG template (event pass, KPI card, char
 
 ## Where tags go
 
-Any SVG file is a template (v5.0+). An SVG is XML: escaping and the attribute rules of `references/xml-templates.md` "Escaping: what Carbone does, what breaks" apply (`&`, `<`, `>` escaped, a `"` in data breaks an attribute).
+Any SVG file is a template (v5.0+). An SVG is XML: escaping and the attribute rules of `references/xml-templates.md` "Escaping: what Carbone does, what breaks" apply (`&`, `<`, `>` escaped, a `"` in data breaks an attribute unless the template has `{o.preReleaseFeatureIn=5019000}`).
 
 | Where | For | Example |
 |---|---|---|

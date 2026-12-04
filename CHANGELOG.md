@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [2.5.2] - 2026-12-04
+
+### Changed
+
+- The Carbone Skill served by the server moves to v2.4.0, for Carbone v5.19.1: a new guide for the `:html` formatter (template styles, lists, tables, images), `:html` in PowerPoint, Excel, Markdown, TXT and CSV templates, and image options in Excel. The Word, Excel and PowerPoint guides are renamed `docx-templates.md`, `xlsx-templates.md` and `pptx-templates.md`, like the other format guides.
+
+---
+
 ## [2.5.1] - 2026-11-19
 
 ### Fixed
@@ -519,6 +527,7 @@ Initial public release.
 - Template versioning, categorization, and tagging
 - CI — automated test pipeline and npm publish workflow
 
+[2.5.2]: https://github.com/carboneio/carbone-mcp/compare/v2.5.1...v2.5.2
 [2.5.1]: https://github.com/carboneio/carbone-mcp/compare/v2.5.0...v2.5.1
 [2.5.0]: https://github.com/carboneio/carbone-mcp/compare/v2.4.1...v2.5.0
 [2.4.1]: https://github.com/carboneio/carbone-mcp/compare/v2.4.0...v2.4.1

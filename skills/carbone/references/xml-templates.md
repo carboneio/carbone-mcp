@@ -1,6 +1,6 @@
 # Carbone XML Templates
 
-Read this file when the user designs an XML template (e-invoice such as Factur-X / ZUGFeRD CII, SEPA pain.001 payment file, sitemap, product feed, shipping or API payload): where tags go (element text, attributes, comments), what Carbone escapes and why a double quote breaks an attribute, character references and encoding, loops over repeated elements, self-closing elements in a loop, nested loops with control sums, removing an optional element or attribute, `:drop` not existing in XML, machine date and decimal formats, totals with aggregators and `:set`, namespaces, and embedding the XML in a PDF.
+Read this file when the user designs an XML template (e-invoice such as Factur-X / ZUGFeRD CII, SEPA pain.001 payment file, sitemap, product feed, shipping or API payload): where tags go (element text, attributes, comments), what Carbone escapes and why a double quote breaks an attribute (escaped with `5019000`), character references and encoding, loops over repeated elements, self-closing elements in a loop, nested loops with control sums, removing an optional element or attribute, `:drop` not existing in XML, machine date and decimal formats, totals with aggregators and `:set`, namespaces, and embedding the XML in a PDF.
 
 ---
 
@@ -38,6 +38,8 @@ Carbone escapes `&`, `<` and `>` in every value (text, attributes, comments) and
 <Party name="{d.name:preserveCharRef:replace('"', '&#34;')}"/>  ← safe
 ```
 `"Vandelay \"Best\" & Co"` → first line `<Party name="Vandelay "Best" &amp; Co"/>` (invalid), second line `<Party name="Vandelay &#34;Best&#34; &amp; Co"/>`.
+
+**With `{o.preReleaseFeatureIn=5019000}`** (v5.19.0+, written once in the template, e.g. right after the opening tag of the root element), Carbone escapes the quote that delimits the attribute holding the tag (`"` → `&quot;`, `'` → `&apos;`): `<Party name="{d.name}"/>` → `<Party name="Vandelay &quot;Best&quot; &amp; Co"/>`, and the `:preserveCharRef:replace` form is no longer needed. Element text keeps its `"` unchanged. More generally, the quote delimiting an attribute value is escaped (`&quot;` / `&apos;`) in every template except TXT, CSV, JSON and Markdown (a tag in an HTML or SVG attribute, a picture alt text or a hyperlink of a DOCX, ODT, XLSX or PPTX).
 - Keep free text in elements, and codes or identifiers in attributes (`currencyID="EUR"`, `schemeID="0002"`). A `"` in element text needs nothing.
 - A `"` inside a single-quoted argument is valid, as in `:replace('"', '&#34;')`; only double quotes used as argument delimiters are an error.
 

@@ -34,13 +34,13 @@ Tags work anywhere in the markup (text, attribute values, CSS values, `src`, `hr
 <p>Your membership level: {d.membershipLevel}</p>
 ```
 
-**Escaping**: Carbone escapes `<`, `>` and `&` in values (`"a < b & c"` → `a &lt; b &amp; c`), **not quotes**. A value holding `"` ends a double-quoted attribute: `<p data-note="{d.note}">` with `"say \"hi\""` → `data-note="say "hi""` (broken). Quote the attribute with `'` when the value can contain `"`: `<p data-note='{d.note}'>`.
+**Escaping**: Carbone escapes `<`, `>` and `&` in values (`"a < b & c"` → `a &lt; b &amp; c`), **not quotes**. A value holding `"` ends a double-quoted attribute: `<p data-note="{d.note}">` with `"say \"hi\""` → `data-note="say "hi""` (broken). Quote the attribute with `'` when the value can contain `"`: `<p data-note='{d.note}'>`. With `{o.preReleaseFeatureIn=5019000}` (v5.19.0+), Carbone escapes the quote that delimits the attribute (`"` → `&quot;`, `'` → `&apos;`), so both forms are safe.
 
 **CSS and resources**: the page is rendered by Chromium, so the full CSS applies (inline `style`, `<style>` blocks and external stylesheets). Carbone downloads the images, stylesheets and fonts of the page before the conversion; a resource that cannot be downloaded is not loaded. Use absolute URLs (relative paths are not supported). Animated CSS (`transition`, `animation`, `@keyframes`) does not apply: the output is static.
 
 **JavaScript does not run** during the conversion: a `<script>` that writes content or draws a chart has no effect. Build the content with Carbone tags and the charts with `:chart` ([Charts](#charts)).
 
-**`:html` in an HTML template** only stops the escaping: the string is inserted as is, so every element and CSS works, with no `:html` option and no pre-release flag (those apply to DOCX/ODT, `advanced-features.md` "`:html` Formatter: Full Reference"):
+**`:html` in an HTML template** only stops the escaping: the string is inserted as is, so every element and CSS works, with no `:html` option and no pre-release flag (options, `5019000` and the CSS subset apply to the other formats, `html-formatter.md`). **Insert only HTML you trust**: the markup is written as is, `<script>` included, and runs if the HTML report is opened in a browser:
 ```html
 <p>{d.welcomeMessage}</p>        ← "<strong>Welcome!</strong>" → &lt;strong&gt;Welcome!&lt;/strong&gt;
 <p>{d.welcomeMessage:html}</p>   ← → <strong>Welcome!</strong>
