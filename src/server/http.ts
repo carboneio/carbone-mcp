@@ -19,6 +19,7 @@ import { uploadSealer as createUploadSealer, UPLOAD_PATH } from './uploadTicket.
 import { createJobs, JOB_TOKEN_HEADER, JOB_TTL_SECONDS, WEBHOOK_BODY_TIMEOUT_MS, WEBHOOK_MAX_BODY_BYTES, WEBHOOK_PATH } from './jobs.js';
 import { createDirStore, createObjectStore } from './objectStore.js';
 import { UPLOAD_TICKET_HEADER, UPLOAD_TIMEOUT_MS, createUploadIssuer, createUploadRoute } from './upload.js';
+import { createFileTransfers } from './files.js';
 import { exitWhenFlushed, log, requestLog, withOutcome, type RequestLog } from './log.js';
 import { loggedCaller } from './caller.js';
 
@@ -190,6 +191,8 @@ export async function startHttpServer(options: {
   jobStore?: JobStoreConfig;
   /** The tools MCP_ENABLED_TOOLS leaves out: not registered; upload URLs and async renders are off without their tools. */
   disabledTools?: ReadonlySet<ToolName>;
+  /** Experimental file transfers (MCP_FILES_URL, with tickets and an S3 job store): the bucket's public address. */
+  filesUrl?: string;
 }): Promise<Server> {
   const { client, version, port, mcpPath, maxBodyBytes, maxFileBytes, allowPrivateNetwork, allowedOriginHostnames } = options;
   // Built before listening, so a bad issuer stops the server at startup.
@@ -200,15 +203,24 @@ export async function startHttpServer(options: {
   // Upload URLs are issued by upload_template; an async render is started by render_document and read by get_render_result.
   const uploadUrls = !disabledTools.has('upload_template');
   const asyncRenders = !disabledTools.has('render_document') && !disabledTools.has('get_render_result');
-  const uploadSealer = tickets && uploadUrls && createUploadSealer(tickets.secret, tickets.publicUrl);
-  const uploadIssuer = uploadSealer && createUploadIssuer({ sealer: uploadSealer, publicUrl: tickets.publicUrl });
-  const handleUpload = uploadSealer && createUploadRoute({ sealer: uploadSealer, client, maxBytes: maxFileBytes, exchange: oauthGate?.exchangeForUpload, disabledTools });
-  const store = asyncRenders && jobStore && ('dir' in jobStore ? createDirStore(jobStore.dir, { maxAgeMs: JOB_TTL_SECONDS * 1000 }) : createObjectStore(jobStore));
+  const bucket = tickets && jobStore && !('dir' in jobStore) ? createObjectStore(jobStore) : undefined;
+  // upload_template_file sends its files through the upload route too, so it needs the sealer without upload URLs.
+  const fileUploads = !!(options.filesUrl && bucket) && !disabledTools.has('upload_template_file');
+  const uploadSealer = tickets && (uploadUrls || fileUploads) && createUploadSealer(tickets.secret, tickets.publicUrl);
+  const issuer = uploadSealer && createUploadIssuer({ sealer: uploadSealer, publicUrl: tickets.publicUrl });
+  const uploadIssuer = uploadUrls ? issuer : undefined;
+  const files = options.filesUrl && bucket && tickets ? createFileTransfers({
+    client, store: bucket, filesUrl: options.filesUrl, secret: tickets.secret, publicUrl: tickets.publicUrl,
+    ...(fileUploads && issuer && { uploads: issuer }), maxFileBytes, disabledTools,
+  }) : undefined;
+  const handleUpload = uploadSealer && createUploadRoute({ sealer: uploadSealer, client, maxBytes: maxFileBytes, exchange: oauthGate?.exchangeForUpload, disabledTools, records: files?.records });
+  const store = asyncRenders && jobStore && ('dir' in jobStore ? createDirStore(jobStore.dir, { maxAgeMs: JOB_TTL_SECONDS * 1000 }) : bucket);
   const jobs = tickets && store && createJobs({ secret: tickets.secret, publicUrl: tickets.publicUrl, store });
   const bodyPaths = [mcpPath, ...(handleUpload ? [UPLOAD_PATH] : []), ...(jobs ? [WEBHOOK_PATH] : [])];
   const skills = await loadServedSkills((message) => log('warn', { msg: 'skills', error: message }));
   const skill = servesCarboneSkill(skills);
-  const serverOptions = serverOptionsFor({ allowLocalPath: false, allowFileOutput: false, allowUploadUrl: !!uploadIssuer, allowAsync: !!jobs, skill }, disabledTools);
+  const baseOptions = serverOptionsFor({ allowLocalPath: false, allowFileOutput: false, allowUploadUrl: !!uploadIssuer, allowAsync: !!jobs, skill }, disabledTools);
+  const serverOptions = files ? { ...baseOptions, extensions: [files.extension] } : baseOptions;
   /** OAuth mode: how the first MCP requests were addressed is logged, to check the client address on a new platform. */
   let addressSamples = oauthGate ? 3 : 0;
 
@@ -255,6 +267,7 @@ export async function startHttpServer(options: {
       maxFileBytes,
       ...(uploadIssuer && { uploads: uploadIssuer }),
       ...(jobs && { jobs }),
+      ...(files && { files }),
       skill,
     }, disabledTools);
     registerResources(mcpServer, client, disabledTools);
@@ -524,7 +537,9 @@ export async function startHttpServer(options: {
   });
 
   log('info', {
-    msg: 'running in HTTP mode', version, skills: servedSkills(skills), enabled: disabledTools.size ? TOOL_NAMES.filter((tool) => !disabledTools.has(tool) && (tool !== 'get_render_result' || jobs)).join(',') : undefined,
+    msg: 'running in HTTP mode', version, skills: servedSkills(skills),
+    enabled: disabledTools.size ? TOOL_NAMES.filter((tool) => !disabledTools.has(tool) && (tool !== 'get_render_result' || jobs) && (tool !== 'upload_template_file' || files?.uploads)).join(',') : undefined,
+    ...(files && { files: options.filesUrl }),
     mcp: `http://0.0.0.0:${port}${mcpPath}`, health: `http://0.0.0.0:${port}/health`,
     ...(options.oauth && { resource: options.oauth.resourceUrl, issuer: options.oauth.issuer }),
     ...(tickets && handleUpload && { uploads: new URL(UPLOAD_PATH, tickets.publicUrl).href }),

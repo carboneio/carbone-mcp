@@ -13,7 +13,7 @@ curl http://localhost:3000/health
 
 ```json
 {
-  "mcp": { "version": "2.5.2" },
+  "mcp": { "version": "2.6.0" },
   "carbone": { "version": "5.x.x" }
 }
 ```
@@ -76,6 +76,7 @@ Add any variable below under `environment:`. Leave `CARBONE_API_KEY` out so that
 | `MCP_PUBLIC_URL` | none | With `MCP_TICKET_SECRET`: the public `https` origin of this server (e.g. `https://mcp.example.com`), where upload URLs and Carbone's webhook point. |
 | `MCP_S3_ENDPOINT`, `MCP_S3_REGION`, `MCP_S3_BUCKET`, `MCP_S3_ACCESS_KEY_ID`, `MCP_S3_SECRET_ACCESS_KEY` | none | Async renders: an S3-compatible bucket shared by every instance. Set all five, or none. The key needs to read, write and list the bucket. |
 | `MCP_JOBS_DIR` | none | Async renders, instead of `MCP_S3_*`: an existing, writable directory every instance shares (one container, or a volume they all mount). |
+| `MCP_FILES_URL` | none | Experimental file transfers, with `MCP_TICKET_SECRET` and `MCP_S3_*`: the bucket's public https address. Clients that support the MCP file extension then receive documents as files and can send templates with `upload_template_file`. |
 
 ## Connect your MCP client (HTTP)
 
@@ -187,8 +188,8 @@ More in the [Security section of the README](https://github.com/carboneio/carbon
 | Tag | Description |
 |---|---|
 | `latest` | Latest stable release |
-| `2.5.2` | Specific version |
-| `2.5` | Latest patch of 2.5 |
+| `2.6.0` | Specific version |
+| `2.6` | Latest patch of 2.6 |
 | `2` | Latest minor of v2 |
 
 Supported platforms: `linux/amd64`, `linux/arm64`

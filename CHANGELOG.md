@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [2.6.0] - 2026-12-09
+
+### Added
+
+- **File transfers (experimental)**: with `MCP_FILES_URL`, clients that support the draft MCP file extension (today Claude, for connectors added from its directory) receive generated documents as real files instead of a link, and can send a template from the user's computer with the new `upload_template_file` tool. See [File transfers](docs/API.md#file-transfers-experimental).
+
+### Changed
+
+- The MCP SDK moves to 2.5.0.
+
+### Security
+
+- Dependency update: `cross-spawn` 7.1.2 (a critical advisory on 7.0.6, pulled in by the MCP client package).
+
+---
+
 ## [2.5.2] - 2026-12-04
 
 ### Changed

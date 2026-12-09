@@ -352,7 +352,7 @@ describe('loadConfig', () => {
       expect(() => loadConfig()).toThrow('unknown tool "list\\u200btags"');
       vi.stubEnv('MCP_ENABLED_TOOLS', 'x'.repeat(500));
       const error = (() => { try { loadConfig(); } catch (e) { return (e as Error).message; } })()!;
-      expect(error).toMatch(/^MCP_ENABLED_TOOLS: unknown tool "x{23}\.\.\." \(valid: convert_document,.*,find_template_examples\)$/);
+      expect(error).toMatch(/^MCP_ENABLED_TOOLS: unknown tool "x{7}\.\.\." \(valid: convert_document,.*,find_template_examples\)$/);
       expect(error.length).toBeLessThan(300);
     });
   });
@@ -596,7 +596,7 @@ describe('loadConfig: async renders', () => {
   function stubAsync(env: Record<string, string>) {
     stubHttp('');
     vi.stubEnv('MCP_PATH', '/mcp');
-    for (const name of ['MCP_TICKET_SECRET', 'MCP_PUBLIC_URL', 'MCP_OAUTH_ISSUER', 'MCP_OAUTH_CLIENT_ID', 'MCP_OAUTH_CLIENT_SECRET', 'MCP_RESOURCE_URL', 'MCP_JOBS_DIR', ...Object.keys(S3)]) vi.stubEnv(name, '');
+    for (const name of ['MCP_TICKET_SECRET', 'MCP_PUBLIC_URL', 'MCP_OAUTH_ISSUER', 'MCP_OAUTH_CLIENT_ID', 'MCP_OAUTH_CLIENT_SECRET', 'MCP_RESOURCE_URL', 'MCP_JOBS_DIR', 'MCP_FILES_URL', ...Object.keys(S3)]) vi.stubEnv(name, '');
     for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
   }
   const TICKETS = { MCP_TICKET_SECRET: Buffer.alloc(32, 3).toString('base64'), MCP_PUBLIC_URL: 'https://mcp.example.test' };
@@ -635,5 +635,22 @@ describe('loadConfig: async renders', () => {
     expect(() => loadConfig()).toThrow(/need MCP_TICKET_SECRET/);
     stubAsync({ ...TICKETS, ...S3, MCP_JOBS_DIR: dir });
     expect(() => loadConfig()).toThrow(/MCP_JOBS_DIR or in MCP_S3_\*, not both/);
+  });
+
+  test('MCP_FILES_URL: the bucket https address (a trailing slash dropped), only with MCP_S3_*', () => {
+    stubAsync({ ...TICKETS, ...S3 });
+    expect(loadConfig().filesUrl).toBeUndefined();
+    stubAsync({ ...TICKETS, ...S3, MCP_FILES_URL: 'https://mcp-jobs.s3.example.test/' });
+    expect(loadConfig().filesUrl).toBe('https://mcp-jobs.s3.example.test');
+    stubAsync({ ...TICKETS, ...S3, MCP_FILES_URL: 'https://s3.example.test/mcp-jobs' });
+    expect(loadConfig().filesUrl).toBe('https://s3.example.test/mcp-jobs');
+    for (const bad of ['http://mcp-jobs.s3.example.test', 'https://mcp-jobs.s3.example.test/?a=1', 'not a url']) {
+      stubAsync({ ...TICKETS, ...S3, MCP_FILES_URL: bad });
+      expect(() => loadConfig()).toThrow(/Invalid MCP_FILES_URL/);
+    }
+    stubAsync({ ...TICKETS, MCP_JOBS_DIR: tmpdir(), MCP_FILES_URL: 'https://mcp-jobs.s3.example.test' });
+    expect(() => loadConfig()).toThrow(/need an S3 bucket/);
+    stubAsync({ MCP_FILES_URL: 'https://mcp-jobs.s3.example.test' });
+    expect(() => loadConfig()).toThrow(/need an S3 bucket/);
   });
 });

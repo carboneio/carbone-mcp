@@ -11,6 +11,7 @@ import {
 } from './inputForms.js';
 import { type ChatFile, acceptsChatAttachments, chatFileSchema, pickFile } from './attachments.js';
 import type { Jobs } from '../server/jobs.js';
+import type { FileDownloads } from '../server/files.js';
 import { log } from '../server/log.js';
 import type { ToolName } from './toolNames.js';
 
@@ -377,11 +378,15 @@ export async function handleRenderDocument(
     }
 
     // Without templating (keepTags), Carbone does not resolve reportName: name the delivered file here instead.
-    return deliver(args.keepTags ? withReportName(result, args.reportName, args.convertTo) : result, args.convertTo, {
+    const rename = args.keepTags ? <F extends { buffer: Buffer; filename: string }>(file: F) => withReportName(file, args.reportName, args.convertTo) : undefined;
+    return await deliver(rename && 'filename' in result ? rename(result) : result, args.convertTo, {
       outputPath: args.outputPath,
       asAttachment: args.asAttachment,
       allowFileOutput: fileCtx?.allowFileOutput ?? false,
       renderUrl: (id) => client.renderUrl(id),
+      // An explicit returnLink: true asks for the link, file transfers or not.
+      downloads: args.returnLink ? undefined : fileCtx?.downloads,
+      rename,
     });
   } catch (error) {
     return {
@@ -411,13 +416,22 @@ export const getRenderResultSchema = {
 
 type RenderResultToolResult = { content: ReturnType<typeof oneTimeLinkResult>['content']; isError?: boolean };
 
-export async function handleGetRenderResult(args: { jobId: string }, client: CarboneClient, jobs: Jobs, caller: string): Promise<RenderResultToolResult> {
+export async function handleGetRenderResult(args: { jobId: string }, client: CarboneClient, jobs: Jobs, caller: string, downloads?: FileDownloads): Promise<RenderResultToolResult> {
   const fail = (text: string): RenderResultToolResult => ({ isError: true, content: [{ type: 'text', text }] });
+  let job: Awaited<ReturnType<Jobs['status']>>;
   try {
-    const job = await jobs.status(args.jobId, caller);
+    job = await jobs.status(args.jobId, caller);
+  } catch (error) {
+    // The store's own error (a path, a status) stays in the server log.
+    log('warn', { msg: 'get_render_result: the job store cannot be read', error: error instanceof Error ? error.message : String(error) });
+    return fail('Could not read the render result: try again in a few seconds.');
+  }
+  try {
     switch (job.status) {
       case 'done':
-        return oneTimeLinkResult(client.renderUrl(job.renderId), job.format ?? 'document');
+        return downloads
+          ? await downloads.render(job.renderId)
+          : oneTimeLinkResult(client.renderUrl(job.renderId), job.format ?? 'document');
       case 'failed':
         return fail(`The render failed: ${job.error}`);
       case 'unknown':
@@ -431,8 +445,6 @@ export async function handleGetRenderResult(args: { jobId: string }, client: Car
         };
     }
   } catch (error) {
-    // The store's own error (a path, a status) stays in the server log.
-    log('warn', { msg: 'get_render_result: the job store cannot be read', error: error instanceof Error ? error.message : String(error) });
-    return fail('Could not read the render result: try again in a few seconds.');
+    return fail(formatError(error));
   }
 }

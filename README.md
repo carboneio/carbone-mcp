@@ -160,6 +160,7 @@ Details: [file inputs](docs/API.md#file-inputs) and [output delivery](docs/API.m
 | `list_categories` | Lists the template categories in your account |
 | `list_tags` | Lists the tags used across your templates |
 | `upload_template` | Stores a reusable template, with versions, category and tags; can return an [upload URL](docs/API.md#upload-urls) for a large file |
+| `upload_template_file` | Experimental, with `MCP_FILES_URL`: stores a template the client sends itself ([file transfers](docs/API.md#file-transfers-experimental)) |
 | `update_template_metadata` | Renames, categorizes, tags, deploys or schedules the deletion of a template version |
 | `delete_template` | Deletes a template or one of its versions, immediately |
 | `download_template` | Downloads a template's original file, or the sample data stored with it |
@@ -296,6 +297,7 @@ If you run [Carbone on-premise](https://carbone.io/pricing.html), point the serv
 | `MCP_PUBLIC_URL` | none | HTTP, with `MCP_TICKET_SECRET`: the public `https` origin of this server, where upload URLs and Carbone's webhook point |
 | `MCP_S3_*` | none | HTTP, with `MCP_TICKET_SECRET`: an S3-compatible bucket for async renders and batches ([details](docs/API.md#async-renders)) |
 | `MCP_JOBS_DIR` | none | Instead of `MCP_S3_*`: a directory every instance shares, such as a Docker or Kubernetes volume ([details](docs/API.md#async-renders)) |
+| `MCP_FILES_URL` | none | HTTP, experimental, with `MCP_TICKET_SECRET` and `MCP_S3_*`: the bucket's public address, for [file transfers](docs/API.md#file-transfers-experimental) |
 
 Full descriptions: [Configuration in docs/API.md](docs/API.md#configuration).
 

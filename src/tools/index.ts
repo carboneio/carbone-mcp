@@ -54,6 +54,9 @@ import {
   uploadTemplateSchemaFor,
   uploadTemplateOutputSchema,
   handleUploadTemplate,
+  uploadTemplateFileToolName,
+  uploadTemplateFileDescription,
+  uploadTemplateFileSchemaFor,
   updateTemplateMetadataToolName,
   updateTemplateMetadataDescription,
   updateTemplateMetadataSchema,
@@ -104,6 +107,13 @@ const getApiStatusOutput           = z.object(getApiStatusOutputSchema);
 const inspectTemplateOutput        = z.object(inspectTemplateOutputSchema);
 const findTemplateExamplesInput   = z.object(findTemplateExamplesSchema);
 const findTemplateExamplesOutput  = z.object(findTemplateExamplesOutputSchema);
+/** upload_template_file's input states the size limit, a per-server setting: built once per value. */
+const uploadTemplateFileInputs = new Map<number, z.ZodObject>();
+function uploadTemplateFileInput(maxBytes: number): z.ZodObject {
+  let input = uploadTemplateFileInputs.get(maxBytes);
+  if (!input) uploadTemplateFileInputs.set(maxBytes, input = z.object(uploadTemplateFileSchemaFor(maxBytes)));
+  return input;
+}
 
 /**
  * A tool input schema that validates with `full` but is listed as `shown`: a field left out of `shown` is still
@@ -225,6 +235,11 @@ export function registerTools(server: McpServer, client: CarboneClient, fileCtx:
     } as never, (async (...args: never[]) => withErrorText(await handler(...args), (text) => errorWithoutTools(text, disabledTools))) as never);
   }) as McpServer['registerTool'];
   fileCtx = { ...fileCtx, disabledTools };
+  // A call whose client declared file downloads gets its documents as files (src/server/files.ts).
+  const forCall = (ctx: Parameters<NonNullable<FileContext['files']>['downloadsFor']>[0]): FileContext => {
+    const downloads = fileCtx.files?.downloadsFor(ctx);
+    return downloads ? { ...fileCtx, downloads } : fileCtx;
+  };
 
   // Annotations are hints (not security boundaries): they let clients show safe/destructive
   // badges and help models reason about which tools are read-only, repeatable, or destructive.
@@ -259,7 +274,7 @@ export function registerTools(server: McpServer, client: CarboneClient, fileCtx:
       inputSchema: convertDocumentInput,
       ...attachedFileMeta,
     },
-    (args, ctx) => handleConvertDocument(args, client, callOptionsFrom(ctx), fileCtx)
+    (args, ctx) => handleConvertDocument(args, client, callOptionsFrom(ctx), forCall(ctx))
   );
 
   registerTool(
@@ -270,7 +285,7 @@ export function registerTools(server: McpServer, client: CarboneClient, fileCtx:
       inputSchema: renderDocumentInput,
       ...attachedTemplateMeta,
     },
-    (args, ctx) => handleRenderDocument(args, client, callOptionsFrom(ctx), fileCtx, callerIdFrom(ctx))
+    (args, ctx) => handleRenderDocument(args, client, callOptionsFrom(ctx), forCall(ctx), callerIdFrom(ctx))
   );
 
   // Async renders only (HTTP with MCP_TICKET_SECRET and a job store): reads a result, changes nothing.
@@ -283,7 +298,7 @@ export function registerTools(server: McpServer, client: CarboneClient, fileCtx:
         description: getRenderResultDescription,
         inputSchema: getRenderResultInput,
       },
-      (args, ctx) => handleGetRenderResult(args, client, jobs, callerIdFrom(ctx))
+      (args, ctx) => handleGetRenderResult(args, client, jobs, callerIdFrom(ctx), forCall(ctx).downloads)
     );
   }
 
@@ -333,6 +348,21 @@ export function registerTools(server: McpServer, client: CarboneClient, fileCtx:
     (args, ctx) => handleUploadTemplate(args, client, callOptionsFrom(ctx), fileCtx, uploadCallerFrom(ctx))
   );
 
+  // Experimental (MCP_FILES_URL). Listed here; its calls are answered by the files extension, which can return
+  // upload_required and protocol errors (a tool handler can do neither), so this handler only runs without it.
+  if (fileCtx.files?.uploads) {
+    registerTool(
+      uploadTemplateFileToolName,
+      {
+        ...titled('Upload Template File', { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }),
+        description: uploadTemplateFileDescription,
+        inputSchema: uploadTemplateFileInput(fileCtx.maxFileBytes),
+        outputSchema: uploadTemplateOutput,
+      },
+      () => ({ isError: true, content: [{ type: 'text' as const, text: 'File uploads are not available on this server.' }] })
+    );
+  }
+
   registerTool(
     updateTemplateMetadataToolName,
     {
@@ -361,7 +391,7 @@ export function registerTools(server: McpServer, client: CarboneClient, fileCtx:
       description: downloadTemplateDescription,
       inputSchema: downloadTemplateInput,
     },
-    (args, ctx) => handleDownloadTemplate(args, client, callOptionsFrom(ctx), fileCtx)
+    (args, ctx) => handleDownloadTemplate(args, client, callOptionsFrom(ctx), forCall(ctx))
   );
 
   registerTool(

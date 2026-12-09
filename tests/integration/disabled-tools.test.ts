@@ -108,8 +108,8 @@ async function httpSurface(disabledTools: ReadonlySet<ToolName>): Promise<Surfac
 }
 
 describe.each([
-  ['stdio', stdioSurface, TOOL_NAMES.filter((t) => t !== 'get_render_result')],
-  ['HTTP with upload URLs and async renders', httpSurface, [...TOOL_NAMES]],
+  ['stdio', stdioSurface, TOOL_NAMES.filter((t) => t !== 'get_render_result' && t !== 'upload_template_file')],
+  ['HTTP with upload URLs and async renders', httpSurface, TOOL_NAMES.filter((t) => t !== 'upload_template_file')],
 ] as const)('%s', (_mode, surface, expectedTools) => {
   let all: Surface;
   beforeAll(async () => { all = await surface(NO_TOOLS); });

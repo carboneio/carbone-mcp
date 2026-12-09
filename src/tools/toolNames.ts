@@ -4,7 +4,7 @@
  */
 export const TOOL_NAMES = [
   'convert_document', 'render_document', 'get_render_result', 'inspect_template', 'list_templates', 'list_categories',
-  'list_tags', 'upload_template', 'update_template_metadata', 'delete_template', 'download_template', 'get_api_status',
+  'list_tags', 'upload_template', 'upload_template_file', 'update_template_metadata', 'delete_template', 'download_template', 'get_api_status',
   'find_template_examples', 'get_capabilities',
 ] as const;
 

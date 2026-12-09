@@ -33,6 +33,8 @@ export interface ServerConfig {
   tickets?: TicketConfig;
   /** HTTP only, with tickets, when MCP_S3_* or MCP_JOBS_DIR is set: render_document runs async renders itself. */
   jobStore?: JobStoreConfig;
+  /** Experimental file transfers (MCP_FILES_URL): the public address of the MCP_S3_* bucket. */
+  filesUrl?: string;
 }
 
 /** Where async render results are kept: an S3-compatible bucket (MCP_S3_*), or a directory (MCP_JOBS_DIR). */
@@ -206,6 +208,24 @@ function loadJobStoreConfig(tickets: TicketConfig | undefined): JobStoreConfig |
   return { endpoint: endpoint!, region: region!, bucket: bucket!, accessKeyId: accessKeyId!, secretAccessKey: secretAccessKey! };
 }
 
+/**
+ * MCP_FILES_URL turns on the experimental file transfers (src/server/files.ts): the address clients download files
+ * from, the MCP_S3_* bucket's own (e.g. "https://<bucket>.s3.<region>.example.com"), with a path for path-style access.
+ */
+function loadFilesUrl(jobStore: JobStoreConfig | undefined): string | undefined {
+  const value = setting('MCP_FILES_URL');
+  if (!value) return undefined;
+  if (!jobStore || 'dir' in jobStore) {
+    throw new Error('File transfers (MCP_FILES_URL) need an S3 bucket: set MCP_TICKET_SECRET and every MCP_S3_* variable.');
+  }
+  let url: URL | undefined;
+  try { url = new URL(value); } catch { /* reported below */ }
+  if (!url || !isSecureUrl(url) || url.search || url.hash || url.username || value.includes('#') || value.includes('?')) {
+    throw new Error(`Invalid MCP_FILES_URL value "${value}". Must be the bucket's https address, without query or fragment, such as "https://my-bucket.s3.example.com".`);
+  }
+  return value.replace(/\/$/, '');
+}
+
 function parsePositiveInt(value: string | undefined, fallback: number, name: string): number {
   if (value === undefined) return fallback;
   const n = parseInt(value, 10);
@@ -253,7 +273,7 @@ function parseEnabledTools(value: string | undefined, name: string): ReadonlySet
   const unknown = [...entries].find((entry) => !(TOOL_NAMES as readonly string[]).includes(entry));
   if (unknown !== undefined) {
     const quoted = JSON.stringify(unknown).replace(/[^\x20-\x7E]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-    throw new Error(`${name}: unknown tool ${quoted.length > 28 ? `${quoted.slice(0, 24)}..."` : quoted} (valid: ${DISABLEABLE_TOOLS.join(',')})`);
+    throw new Error(`${name}: unknown tool ${quoted.length > 28 ? `${quoted.slice(0, 8)}..."` : quoted} (valid: ${DISABLEABLE_TOOLS.join(',')})`);
   }
   return new Set(DISABLEABLE_TOOLS.filter((tool) => !entries.has(tool)));
 }
@@ -300,6 +320,7 @@ export function loadConfig(): ServerConfig {
   const oauth = loadOAuthConfig(transport, mcpPath, apiKey);
   const tickets = loadTicketConfig(transport, mcpPath, oauth);
   const jobStore = loadJobStoreConfig(tickets);
+  const filesUrl = loadFilesUrl(jobStore);
 
   const openAiAppsChallenge = process.env['MCP_OPENAI_APPS_CHALLENGE']?.trim() || undefined;
   if (openAiAppsChallenge && /\s/.test(openAiAppsChallenge)) {
@@ -338,5 +359,6 @@ export function loadConfig(): ServerConfig {
     ...(oauth && { oauth }),
     ...(tickets && { tickets }),
     ...(jobStore && { jobStore }),
+    ...(filesUrl && { filesUrl }),
   };
 }

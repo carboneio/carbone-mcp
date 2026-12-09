@@ -7,6 +7,7 @@ import {
 } from '../utils/file.js';
 import type { UploadIssuer } from '../server/upload.js';
 import type { Jobs } from '../server/jobs.js';
+import type { FileDownloads, FileTransfers } from '../server/files.js';
 import type { ToolName } from './toolNames.js';
 
 /** Config threaded from the server into file-producing tools (set per transport in the entry points). */
@@ -29,6 +30,10 @@ export interface FileContext {
   uploads?: UploadIssuer;
   /** HTTP with MCP_TICKET_SECRET and an object store: runs render_document's async renders. */
   jobs?: Jobs;
+  /** HTTP with MCP_FILES_URL: file transfers (src/server/files.ts). */
+  files?: FileTransfers;
+  /** Set for one call whose client declared file downloads: documents come back as files it fetches. */
+  downloads?: FileDownloads;
   /** The Carbone Skill is served: get_capabilities names its URI. */
   skill?: boolean;
   /** The tools MCP_ENABLED_TOOLS leaves out: a result's advice does not name them (withoutTools). */
@@ -184,13 +189,19 @@ export function withReportName<R extends { buffer: Buffer; filename: string } | 
 export function deliver(
   result: { buffer: Buffer; filename: string } | { renderId: string } | { async: true; message: string },
   convertTo: FormatArg | undefined,
-  opts: { outputPath?: string; asAttachment?: boolean; allowFileOutput: boolean; renderUrl: (renderId: string) => string }
+  opts: {
+    outputPath?: string; asAttachment?: boolean; allowFileOutput: boolean; renderUrl: (renderId: string) => string;
+    /** The call's file downloads (see FileContext), and how to name the file (withReportName). */
+    downloads?: FileDownloads; rename?: (file: { buffer: Buffer; filename: string }) => { buffer: Buffer; filename: string };
+  }
 ): Promise<{ content: Array<TextContent | ImageContent | EmbeddedResource>; isError?: boolean }> | { content: Array<TextContent | ImageContent | EmbeddedResource>; isError?: boolean } {
   if ('async' in result) {
     return { content: [{ type: 'text', text: result.message }] };
   }
   if ('renderId' in result) {
-    return oneTimeLinkResult(opts.renderUrl(result.renderId), convertTo ?? 'document');
+    return opts.downloads
+      ? opts.downloads.render(result.renderId, opts.rename)
+      : oneTimeLinkResult(opts.renderUrl(result.renderId), convertTo ?? 'document');
   }
   const format = convertTo ?? result.filename.split('.').pop() ?? 'pdf';
   return deliverDocument({

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { CarboneClient, CallOptions } from '../carbone/client.js';
 import type { UploadTemplateResult } from '../carbone/types.js';
-import { resolveFileInput } from '../utils/file.js';
+import { isInlineFormat, resolveFileInput } from '../utils/file.js';
 import { deliverDocument, type FileContext } from './output.js';
 import { formatError } from '../utils/errors.js';
 import { INPUT_FORMATS_DESCRIPTION, integer, templateIdInput } from '../validation/formats.js';
@@ -224,6 +224,38 @@ export function uploadTemplateSchemaFor(io: IoModes) {
 /** Default (stdio) wording, also the shape the validation schemas derive from. */
 export const uploadTemplateSchema = uploadTemplateSchemaFor(STDIO_IO);
 
+// ─── upload_template_file ────────────────────────────────────────────────────
+
+/** Experimental: served with MCP_FILES_URL, its calls answered by the files extension (src/server/files.ts). */
+export const uploadTemplateFileToolName = 'upload_template_file' satisfies ToolName;
+
+export const uploadTemplateFileDescription =
+  'Store a template from a file the user has (attached to the chat or on their computer): the client sends the file ' +
+  'itself, never as base64. Only for clients that send files to tools; otherwise use upload_template. Returns its ' +
+  'Template ID, as upload_template does.';
+
+/**
+ * The file argument of the files extension, `properties` and `required` exactly as clients expect them
+ * (https://claude.com/docs/connectors/building/files): a client may not recognize another shape.
+ */
+function fileArgument(maxBytes: number) {
+  return z
+    .object({
+      id: z.string().min(1).max(128),
+      name: z.string().optional(),
+      mimeType: z.string(),
+      size: integer(0),
+      digest: z.object({ algorithm: z.literal('sha-256'), value: z.string() }),
+    })
+    .describe(`The template file (DOCX, XLSX, PPTX, ODT, HTML, XML, Markdown...), at most ${maxBytes} bytes.`)
+    .meta({ 'x-mcp-file': { maxSize: maxBytes } });
+}
+
+export function uploadTemplateFileSchemaFor(maxBytes: number) {
+  const { name, id, versioning, category, comment, tags, deployedAt, expireAt } = uploadTemplateSchemaFor({ allowLocalPath: false, allowFileOutput: false });
+  return { file: fileArgument(maxBytes), name, id, versioning, category, comment, tags, deployedAt, expireAt };
+}
+
 /**
  * The text and structured result of a stored upload, for upload_template and for the upload URL route (whose JSON
  * response has the same fields). The API returns different shapes depending on whether versioning is enabled.
@@ -304,7 +336,8 @@ function issueUploadUrl(
       `The URL accepts only this file (${size} bytes, this SHA-256): any other is refused and nothing is stored. ` +
       'If the request cannot reach the server, the code sandbox network settings may have to allow its domain.',
     ].join('\n');
-    return { content: [{ type: 'text' as const, text }], structuredContent: { ...issued } };
+    const { nonce: _nonce, ...shown } = issued;
+    return { content: [{ type: 'text' as const, text }], structuredContent: shown };
   } catch (error) {
     return fail(formatError(error));
   }
@@ -619,6 +652,8 @@ export async function handleDownloadTemplate(
     // A sample is JSON whatever the template's own type: take the extension from the request (delivered inline as
     // application/json), as the returned filename may lack it.
     const ext = sample ? 'json' : (result.filename.split('.').pop() ?? 'bin');
+    // A client that takes files gets one, rather than base64 in the result.
+    if (fileCtx?.downloads && !args.asAttachment && !args.outputPath && !isInlineFormat(ext)) return await fileCtx.downloads.file(result);
 
     return deliverDocument({
       buffer: result.buffer,

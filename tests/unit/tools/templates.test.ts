@@ -177,7 +177,7 @@ describe('handleListTemplates', () => {
 
 describe('handleUploadTemplate: requestUploadUrl', () => {
   const SHA = 'c'.repeat(64);
-  const issue = vi.fn(() => ({ uploadUrl: 'https://mcp.example.test/upload', headers: { 'X-Upload-Token': 't' }, expiresAt: 1_900_000_000 }));
+  const issue = vi.fn(() => ({ uploadUrl: 'https://mcp.example.test/upload', headers: { 'X-Upload-Token': 't' }, expiresAt: 1_900_000_000, nonce: 'n' }));
   const ctx = { allowFileOutput: false, allowFileInput: false, allowPrivateNetwork: false, maxFileBytes: 100, uploads: { issue } };
   const client = { assertCanAuthenticate: vi.fn(), uploadTemplate: vi.fn() } as unknown as CarboneClient;
   const textOf = (r: { content: Array<{ text: string }> }) => r.content[0]!.text;

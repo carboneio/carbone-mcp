@@ -15,6 +15,7 @@ Full parameter reference for the 12 tools of the Carbone MCP server, and for run
 - [list\_categories](#list_categories)
 - [list\_tags](#list_tags)
 - [upload\_template](#upload_template)
+- [upload\_template\_file](#upload_template_file) (experimental)
 - [update\_template\_metadata](#update_template_metadata)
 - [delete\_template](#delete_template)
 - [download\_template](#download_template)
@@ -29,6 +30,7 @@ Full parameter reference for the 12 tools of the Carbone MCP server, and for run
 - [File inputs](#file-inputs)
 - [Output & file delivery](#output--file-delivery)
 - [Async renders](#async-renders)
+- [File transfers](#file-transfers-experimental) (experimental)
 - [Transport modes](#transport-modes)
 - [Configuration](#configuration)
 - [Health endpoint](#health-endpoint)
@@ -318,6 +320,19 @@ Structured output: `id`, `versionId`, `type`, `size`, `createdAt`, `deployedAt` 
 
 ---
 
+## `upload_template_file`
+
+**Experimental**, served with `MCP_FILES_URL` ([File transfers](#file-transfers-experimental)). Stores a template from a file the user has, attached to the chat or on their computer: the client sends the file itself, never as base64. Only clients that support the MCP file extension can call it; others get error `-32021` and use `upload_template`.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `file` | object | ✅ | The file, described by the client (`id`, `name`, `mimeType`, `size`, `digest`), never its content. At most `CARBONE_MAX_FILE_BYTES` |
+| `name`, `id`, `versioning`, `category`, `comment`, `tags`, `deployedAt`, `expireAt` | | ❌ | As for [`upload_template`](#upload_template) |
+
+The response is `upload_template`'s.
+
+---
+
 ## `update_template_metadata`
 
 Rename, re-categorise, tag, deploy, schedule the deletion of, or move **one** template version.
@@ -535,6 +550,17 @@ Results are a few hundred bytes each.
 
 Carbone stops an async render after 10 minutes, and calls the webhook once without retrying: a job with no result after 10 minutes (the render too long, or its result lost on the way) is reported failed, to start again.
 
+---
+
+## File transfers (experimental)
+
+The server supports the draft [MCP File Uploads and Downloads extension](https://github.com/modelcontextprotocol/experimental-ext-file-uploads) (`io.modelcontextprotocol/files`): files move between the client and the server directly, never through the conversation. The extension is a draft and will change; this support follows it, and goes if it does. Today Claude supports it, for connectors added from its directory ([Claude's guide](https://claude.com/docs/connectors/building/files)).
+
+- **Downloads.** When a call declares that its client accepts files, a document that would come back as a one-time link (`render_document`, `convert_document`, `get_render_result`) or as base64 (`download_template`) is stored in the bucket and returned as a download target: a URL signed for 1 hour, which only the client sees. Calls that declare nothing get the usual result.
+- **Uploads.** [`upload_template_file`](#upload_template_file) takes two calls. The first returns an upload target, this server's `/upload` route ([Upload URLs](#upload-urls)), where the client sends the file: it is stored in Carbone with an expiry of 2 hours. The second call confirms it and applies the name, tags and the expiry asked for (none by default). A file whose second call never comes deletes itself.
+
+Requirements, HTTP only: `MCP_TICKET_SECRET`, the five `MCP_S3_*` variables, and `MCP_FILES_URL`, the bucket's public https address (`https://<bucket>.<S3 host>`, or `https://<S3 host>/<bucket>` for path-style access). Add a lifecycle rule deleting `files/` and `uploads/` objects after 1 day. A client may accept only hosts it knows: Claude needs both the server's and the bucket's hosts approved for the connector.
+
 ## Transport modes
 
 The server supports two transport modes, chosen with the `MCP_TRANSPORT` environment variable. It supports MCP protocol 2026-07-28 and still serves clients on the earlier 2025-era protocol, over both stdio and HTTP.
@@ -612,6 +638,7 @@ The server reads these environment variables at startup. Numbers must be positiv
 | `MCP_S3_ACCESS_KEY_ID` | none | An access key allowed to read, write and list that bucket (without list, S3 answers 403 instead of 404 for a missing object; the server checks this at startup and logs it). |
 | `MCP_S3_SECRET_ACCESS_KEY` | none | Its secret key. |
 | `MCP_JOBS_DIR` | none | HTTP only, for [async renders](#async-renders), instead of `MCP_S3_*`: the absolute path of an existing, writable directory that every instance shares. |
+| `MCP_FILES_URL` | none | HTTP only, experimental. Turns on [file transfers](#file-transfers-experimental): the public https address of the `MCP_S3_*` bucket, e.g. `https://my-bucket.s3.example.com`. Needs `MCP_TICKET_SECRET` and every `MCP_S3_*` variable. |
 | `MCP_OPENAI_APPS_CHALLENGE` | none | HTTP only. The domain-verification token OpenAI gives when you submit the server to the ChatGPT plugin directory. When set, the server returns it as plain text at `/.well-known/openai-apps-challenge`. |
 | `MCP_MUSE_CHALLENGE` | none | HTTP only. The domain-verification token Meta gives when you submit the server to its connector directory (the hex string at the end of the file URL, or the whole `muse-challenge=<token>` line). When set, the server returns `muse-challenge=<token>` as plain text at `/.well-known/muse-challenge/<token>`. |
 
@@ -674,7 +701,7 @@ curl http://localhost:3000/health
 **Response:**
 ```json
 {
-  "mcp":    { "version": "2.5.2" },
+  "mcp":    { "version": "2.6.0" },
   "carbone": { "version": "5.x.x" }
 }
 ```
@@ -695,7 +722,7 @@ The `carbone` field reflects backend connectivity:
 In HTTP mode, the server writes one [logfmt](https://brandur.org/logfmt) line per event on stderr, starting with `level=`, so log viewers detect the level:
 
 ```
-level=info msg="running in HTTP mode" version=2.5.2 skills=carbone@x.x.x mcp=http://0.0.0.0:3000/ health=http://0.0.0.0:3000/health
+level=info msg="running in HTTP mode" version=2.6.0 skills=carbone@x.x.x mcp=http://0.0.0.0:3000/ health=http://0.0.0.0:3000/health
 level=info msg=request method=POST path=/ status=200 ms=412 ip=203.0.113.7 mcp=tools/call tool=render_document proto=2025-11-25 ua=claude-code/2.1 user=sub:42 oauth_client=example-client outcome=ok rid=9f2c1a7b04d6e358
 level=error msg=request method=POST path=/ status=200 ms=60012 ip=203.0.113.7 mcp=tools/call tool=convert_document user=key:3445f6f99c76 outcome=error error_type=upstream error="Carbone API request timed out after 60 s." rid=0f7090b8c1d2e3f4
 ```
@@ -703,12 +730,13 @@ level=error msg=request method=POST path=/ status=200 ms=60012 ip=203.0.113.7 mc
 | Level | Meaning |
 |---|---|
 | `info` | A request answered, and server events. |
-| `warn` | A tool or resource error; an MCP request refused (4xx, 401 excepted, which starts signing in); the `msg="HTTP error"` line of a refused body; and conditions to check: the Carbone API unreachable, the authorization server paused, the job store unreadable, a skill not served (`msg=skills`, at startup), the examples catalog not refreshed (`msg="examples catalog not refreshed"`). |
+| `warn` | A tool or resource error; an MCP request refused (4xx, 401 excepted, which starts signing in); the `msg="HTTP error"` line of a refused body; and conditions to check: the Carbone API unreachable, the authorization server paused, the job store unreadable, the file transfer bucket unreadable or unwritable (`msg="file download: ..."`, `msg="upload_template_file: ..."`), a skill not served (`msg=skills`, at startup), the examples catalog not refreshed (`msg="examples catalog not refreshed"`). |
 | `error` | A 5xx answer; an upstream outage or an internal bug (`error_type`); a server failure. |
 
 | Field | Meaning |
 |---|---|
 | `skills` | On the startup line: the skills served, as `name@version` ([Carbone Skill](#carbone-skill)), or `none`. |
+| `files` | On the startup line, with [file transfers](#file-transfers-experimental): `MCP_FILES_URL`. |
 | `ip` | The client's address, found past the internal proxies in X-Forwarded-For. |
 | `mcp`, `tool` | The JSON-RPC method (`batch` for a batch), and the tool a `tools/call` names. |
 | `client`, `proto`, `ua` | The client's name and version (on `initialize` and on every 2026-07-28 request), its `Mcp-Protocol-Version` and its `User-Agent`. |

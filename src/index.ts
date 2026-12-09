@@ -43,7 +43,7 @@ async function main() {
         hint: 'Set CARBONE_REQUIRE_CLIENT_AUTH_HEADER=true to require every client to send its own key.',
       });
     }
-    await startHttpServer({ client, version, port: config.port, mcpPath: config.mcpPath, maxBodyBytes: config.maxBodyBytes, maxFileBytes: config.maxFileBytes, allowPrivateNetwork: config.allowPrivateNetwork, allowedOriginHostnames: config.allowedOriginHostnames, openAiAppsChallenge: config.openAiAppsChallenge, museChallenge: config.museChallenge, oauth: config.oauth, tickets: config.tickets, jobStore: config.jobStore, disabledTools: config.disabledTools });
+    await startHttpServer({ client, version, port: config.port, mcpPath: config.mcpPath, maxBodyBytes: config.maxBodyBytes, maxFileBytes: config.maxFileBytes, allowPrivateNetwork: config.allowPrivateNetwork, allowedOriginHostnames: config.allowedOriginHostnames, openAiAppsChallenge: config.openAiAppsChallenge, museChallenge: config.museChallenge, oauth: config.oauth, tickets: config.tickets, jobStore: config.jobStore, disabledTools: config.disabledTools, filesUrl: config.filesUrl });
     return;
   }
 
@@ -82,8 +82,8 @@ async function main() {
   process.stderr.write(`Carbone MCP Server v${version} started (stdio)\n`);
   process.stderr.write(`Carbone API: ${config.carboneBaseUrl}\n`);
   process.stderr.write(`Skills: ${servedSkills(skills)}\n`);
-  // get_render_result needs a job store, which only HTTP has.
-  if (disabledTools.size) process.stderr.write(`Enabled tools: ${TOOL_NAMES.filter((tool) => !disabledTools.has(tool) && tool !== 'get_render_result').join(', ')}\n`);
+  // get_render_result and upload_template_file need HTTP (a job store, file transfers).
+  if (disabledTools.size) process.stderr.write(`Enabled tools: ${TOOL_NAMES.filter((tool) => !disabledTools.has(tool) && tool !== 'get_render_result' && tool !== 'upload_template_file').join(', ')}\n`);
 }
 
 // Exits once the line is written: to a pipe, stderr is asynchronous.

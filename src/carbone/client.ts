@@ -83,6 +83,12 @@ export function parseRetryAfter(value: string | null): number | undefined {
   return undefined;
 }
 
+/** The file name in Content-Disposition, quoted or not (filename="foo.pdf" or filename=foo.pdf); 'document' without one. */
+function filenameOf(headers: Headers): string {
+  const match = headers.get('content-disposition')?.match(/filename\*?=["']?([^"';\r\n]+)["']?/i);
+  return match?.[1]?.trim() ?? 'document';
+}
+
 export class CarboneClient {
   static readonly CLOUD_API_URL = 'https://api.carbone.io';
 
@@ -113,6 +119,27 @@ export class CarboneClient {
    */
   renderUrl(renderId: string): string {
     return `${this.baseUrl}/render/${encodeURIComponent(renderId)}?download=true`;
+  }
+
+  /**
+   * The document behind a renderId, fetched once (Carbone then deletes it), named after the resolved reportName.
+   * Read up to `maxBytes`: a larger one throws, rather than fill the server's memory.
+   */
+  async downloadRender(renderId: string, maxBytes: number, signal?: AbortSignal): Promise<{ buffer: Buffer; filename: string }> {
+    const response = await this.request(`/render/${encodeURIComponent(renderId)}?download=true`, { method: 'GET' }, { skipAuthCheck: true, signal });
+    const tooLarge = () => new CarboneError(`The document is over this server's limit of ${maxBytes} bytes for files: render it again with returnLink: true for a download link.`, 413);
+    if (Number(response.headers.get('content-length')) > maxBytes) {
+      await response.body?.cancel();
+      throw tooLarge();
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of response.body ?? []) {
+      size += chunk.length;
+      if (size > maxBytes) throw tooLarge();
+      chunks.push(Buffer.from(chunk));
+    }
+    return { buffer: Buffer.concat(chunks, size), filename: filenameOf(response.headers) };
   }
 
   /**
@@ -636,13 +663,8 @@ export class CarboneClient {
   private async handleBinaryResponse(
     response: Response
   ): Promise<{ buffer: Buffer; filename: string }> {
-    const contentDisposition = response.headers.get('content-disposition');
-    // Handles both quoted and unquoted filenames: filename="foo.pdf" or filename=foo.pdf
-    const match = contentDisposition?.match(/filename\*?=["']?([^"';\r\n]+)["']?/i);
-    const filename = match?.[1]?.trim() ?? 'document';
-
     const buffer = Buffer.from(await response.arrayBuffer());
-    return { buffer, filename };
+    return { buffer, filename: filenameOf(response.headers) };
   }
 
   /** The renderId of a render without download=true. A 2xx without one (seen in production) is reported, never read as undefined. */

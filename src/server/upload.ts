@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { CarboneClient } from '../carbone/client.js';
+import type { UploadTemplateResult } from '../carbone/types.js';
 import { CarboneAuthError, CarboneError } from '../carbone/errors.js';
 import { formatError } from '../utils/errors.js';
 import { describeUpload } from '../tools/templates.js';
@@ -44,7 +45,16 @@ interface IssuedUpload {
 }
 
 export interface UploadIssuer {
-  issue(request: { size: number; sha256: string; fields: UploadFields }, caller: UploadCaller): IssuedUpload;
+  issue(
+    request: { size: number; sha256: string; fields: UploadFields },
+    caller: UploadCaller,
+    options?: { ttlSeconds?: number; record?: true }
+  ): IssuedUpload & { nonce: string };
+}
+
+/** Where the route records what upload_template_file tickets stored, by nonce (see files.ts). */
+export interface UploadRecords {
+  put(nonce: string, result: UploadTemplateResult): Promise<void>;
 }
 
 /** Who asked for the upload URL: who they are (callerIdFrom), the credential the upload will use, and when the caller's sign-in expires. */
@@ -77,9 +87,9 @@ export function createUploadIssuer(options: {
   const now = options.now ?? Date.now;
   const uploadUrl = new URL(UPLOAD_PATH, options.publicUrl).href;
   return {
-    issue(request, caller) {
+    issue(request, caller, { ttlSeconds = UPLOAD_TICKET_TTL_SECONDS, record } = {}) {
       const nowSeconds = Math.floor(now() / 1000);
-      const exp = Math.min(nowSeconds + UPLOAD_TICKET_TTL_SECONDS, caller.expiresAt ?? Infinity);
+      const exp = Math.min(nowSeconds + ttlSeconds, caller.expiresAt ?? Infinity);
       const ticket: UploadTicket = {
         exp,
         nonce: randomBytes(16).toString('hex'),
@@ -88,11 +98,13 @@ export function createUploadIssuer(options: {
         size: request.size,
         sha256: request.sha256.toLowerCase(),
         fields: request.fields,
+        ...(record && { record }),
       };
       return {
         uploadUrl,
         headers: { [UPLOAD_TICKET_HEADER]: options.sealer.seal(ticket) },
         expiresAt: exp,
+        nonce: ticket.nonce,
       };
     },
   };
@@ -160,6 +172,7 @@ export function createUploadRoute(options: {
   maxBytes: number;
   exchange?: (subjectToken: string, signal: AbortSignal) => Promise<string>;
   disabledTools?: ReadonlySet<ToolName>;
+  records?: UploadRecords;
 }): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   /** The tickets being uploaded on this instance, by nonce; and how many each caller has (not the server's own key). */
   const active = new Set<string>();
@@ -226,6 +239,11 @@ export function createUploadRoute(options: {
         content: verifiedBody(req, ticket, progress),
         timeoutMs: UPLOAD_TIMEOUT_MS,
       }, { apiKey, signal: gone.signal });
+      // Recorded before answering: the client calls the tool again as soon as it gets the 2xx.
+      if (ticket.record) {
+        if (!options.records) throw new Error('Upload records are not configured');
+        await options.records.put(ticket.nonce, result);
+      }
       const { text, structuredContent } = describeUpload(result, ticket.fields.name, options.disabledTools);
       sendJson(res, req, 200, { ...structuredContent, message: text });
     } catch (err) {
@@ -233,7 +251,7 @@ export function createUploadRoute(options: {
       if (progress.wrongHash) {
         return sendJson(res, req, 400, {
           error: 'The file sent does not have the SHA-256 the upload URL was issued for: nothing was stored. ' +
-            'Check the file, then call upload_template with requestUploadUrl again.',
+            (ticket.record ? 'Check the file, then send it again.' : 'Check the file, then call upload_template with requestUploadUrl again.'),
         });
       }
       if (err instanceof AuthorizationServerUnavailableError) {

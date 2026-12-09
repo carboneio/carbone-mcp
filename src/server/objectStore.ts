@@ -25,11 +25,32 @@ export interface ObjectStore {
   get(key: string): Promise<string | undefined>;
 }
 
+/** The S3 store, which can also hold files and hand out presigned GET URLs for them (file downloads). */
+export interface FileStore extends ObjectStore {
+  putFile(key: string, body: Buffer, contentType: string): Promise<void>;
+  /** A GET URL for `key` under `base` (the bucket's own public address), valid `seconds`. */
+  presignGet(key: string, base: string, seconds: number): string;
+}
+
 /** A store call gives up after this delay. */
 const STORE_TIMEOUT_MS = 10_000;
 
 const sha256Hex = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 const hmac = (key: string | Buffer, data: string) => createHmac('sha256', key).update(data).digest();
+const amzDateOf = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+/** RFC 3986 encoding, as SigV4 canonical query strings need it (encodeURIComponent leaves !'()* alone). */
+const uriEncode = (value: string) => encodeURIComponent(value).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+type Credentials = { accessKeyId: string; secretAccessKey: string; region: string };
+
+/** The SigV4 signature of a canonical request, and its credential scope. */
+function signature(canonicalRequest: string, amzDate: string, credentials: Credentials): { scope: string; signature: string } {
+  const day = amzDate.slice(0, 8);
+  const scope = `${day}/${credentials.region}/s3/aws4_request`;
+  const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256Hex(canonicalRequest)].join('\n');
+  const signingKey = hmac(hmac(hmac(hmac(`AWS4${credentials.secretAccessKey}`, day), credentials.region), 's3'), 'aws4_request');
+  return { scope, signature: hmac(signingKey, stringToSign).toString('hex') };
+}
 
 /**
  * The Authorization header of a request, per SigV4. `headers` are the headers to sign, with lowercase names: host,
@@ -37,10 +58,8 @@ const hmac = (key: string | Buffer, data: string) => createHmac('sha256', key).u
  */
 export function signV4(
   request: { method: string; path: string; headers: Record<string, string> },
-  credentials: { accessKeyId: string; secretAccessKey: string; region: string }
+  credentials: Credentials
 ): string {
-  const amzDate = request.headers['x-amz-date']!;
-  const day = amzDate.slice(0, 8);
   const names = Object.keys(request.headers).sort();
   const signedHeaders = names.join(';');
   const canonicalRequest = [
@@ -52,48 +71,71 @@ export function signV4(
     signedHeaders,
     request.headers['x-amz-content-sha256'],
   ].join('\n');
-  const scope = `${day}/${credentials.region}/s3/aws4_request`;
-  const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256Hex(canonicalRequest)].join('\n');
-  const signingKey = hmac(hmac(hmac(hmac(`AWS4${credentials.secretAccessKey}`, day), credentials.region), 's3'), 'aws4_request');
-  const signature = hmac(signingKey, stringToSign).toString('hex');
-  return `AWS4-HMAC-SHA256 Credential=${credentials.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+  const signed = signature(canonicalRequest, request.headers['x-amz-date']!, credentials);
+  return `AWS4-HMAC-SHA256 Credential=${credentials.accessKeyId}/${signed.scope}, SignedHeaders=${signedHeaders}, Signature=${signed.signature}`;
 }
 
-export function createObjectStore(config: ObjectStoreConfig, options: { now?: () => number } = {}): ObjectStore {
+/**
+ * A presigned GET URL (SigV4 query parameters, host the only signed header): https://docs.aws.amazon.com/AmazonS3/latest/API/sigv4-query-string-auth.html.
+ * `url` is the object's address, its path already encoded.
+ */
+export function presignV4(url: URL, credentials: Credentials, amzDate: string, seconds: number): string {
+  const query: Record<string, string> = {
+    'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
+    'X-Amz-Credential': `${credentials.accessKeyId}/${amzDate.slice(0, 8)}/${credentials.region}/s3/aws4_request`,
+    'X-Amz-Date': amzDate,
+    'X-Amz-Expires': String(seconds),
+    'X-Amz-SignedHeaders': 'host',
+  };
+  const canonicalQuery = Object.keys(query).sort().map((name) => `${uriEncode(name)}=${uriEncode(query[name]!)}`).join('&');
+  const canonicalRequest = ['GET', url.pathname, canonicalQuery, `host:${url.host}`, '', 'host', 'UNSIGNED-PAYLOAD'].join('\n');
+  return `${url.origin}${url.pathname}?${canonicalQuery}&X-Amz-Signature=${signature(canonicalRequest, amzDate, credentials).signature}`;
+}
+
+export function createObjectStore(config: ObjectStoreConfig, options: { now?: () => number } = {}): FileStore {
   const now = options.now ?? Date.now;
   const endpoint = new URL(config.endpoint);
 
-  async function request(method: 'GET' | 'PUT', key: string, body?: string): Promise<Response> {
+  async function request(method: 'GET' | 'PUT', key: string, body?: string | Buffer, contentType = 'text/plain'): Promise<Response> {
     const path = `/${config.bucket}/${key}`;
     const headers: Record<string, string> = {
       host: endpoint.host,
       'x-amz-content-sha256': sha256Hex(body ?? ''),
-      'x-amz-date': new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''),
+      'x-amz-date': amzDateOf(now()),
     };
     const authorization = signV4({ method, path, headers }, config);
     const { host: _host, ...sent } = headers; // fetch sets Host itself
     return fetch(new URL(path, endpoint), {
       method,
-      headers: { ...sent, authorization, ...(body !== undefined && { 'content-type': 'text/plain' }) },
-      body,
+      headers: { ...sent, authorization, ...(body !== undefined && { 'content-type': contentType }) },
+      body: body as BodyInit | undefined, // a Buffer is a Uint8Array, which fetch sends as is (its TS type differs)
       // A redirect (another region, a misconfigured endpoint) is an error, never a request resent elsewhere.
       redirect: 'error',
-      signal: AbortSignal.timeout(STORE_TIMEOUT_MS),
+      // A file gets 1 s more per MiB: STORE_TIMEOUT_MS alone is sized for the small job records.
+      signal: AbortSignal.timeout(STORE_TIMEOUT_MS + (typeof body === 'object' ? Math.ceil(body.length / 1048576) * 1000 : 0)),
     });
   }
 
+  async function put(key: string, body: string | Buffer, contentType?: string): Promise<void> {
+    const response = await request('PUT', key, body, contentType);
+    await response.body?.cancel();
+    if (!response.ok) throw new Error(`Object storage PUT failed: HTTP ${response.status}`);
+  }
+
   return {
-    async put(key, body) {
-      const response = await request('PUT', key, body);
-      await response.body?.cancel();
-      if (!response.ok) throw new Error(`Object storage PUT failed: HTTP ${response.status}`);
-    },
+    put,
+    putFile: put,
     async get(key) {
       const response = await request('GET', key);
       if (response.ok) return response.text();
       await response.body?.cancel();
       if (response.status === 404) return undefined;
       throw new Error(`Object storage GET failed: HTTP ${response.status}`);
+    },
+    presignGet(key, base, seconds) {
+      const url = new URL(base);
+      url.pathname = `${url.pathname.replace(/\/$/, '')}/${key}`;
+      return presignV4(url, config, amzDateOf(now()), seconds);
     },
   };
 }

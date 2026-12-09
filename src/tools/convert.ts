@@ -131,9 +131,11 @@ export async function handleConvertDocument(
     const link = wantsLink({ returnLink, asAttachment, outputPath, convertTo: args.convertTo, allowFileOutput: fileCtx?.allowFileOutput ?? false });
     const result = await client.convertDocument({ ...rest, hardRefresh, template, returnLink: link }, options);
 
-    return deliver(withReportName(result, reportName, args.convertTo), args.convertTo, {
+    return await deliver(withReportName(result, reportName, args.convertTo), args.convertTo, {
       outputPath, asAttachment, allowFileOutput: fileCtx?.allowFileOutput ?? false,
       renderUrl: (id) => client.renderUrl(id),
+      downloads: returnLink ? undefined : fileCtx?.downloads,
+      rename: (file) => withReportName(file, reportName, args.convertTo),
     });
   } catch (error) {
     return {
