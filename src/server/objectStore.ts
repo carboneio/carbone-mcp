@@ -25,11 +25,17 @@ export interface ObjectStore {
   get(key: string): Promise<string | undefined>;
 }
 
-/** The S3 store, which can also hold files and hand out presigned GET URLs for them (file downloads). */
+/** The S3 store, as file transfers use it (src/server/files.ts). */
 export interface FileStore extends ObjectStore {
   putFile(key: string, body: Buffer, contentType: string): Promise<void>;
-  /** A GET URL for `key` under `base` (the bucket's own public address), valid `seconds`. */
-  presignGet(key: string, base: string, seconds: number): string;
+  /** Writes `key` only if it does not exist yet (If-None-Match: *): false when it does, so one caller wins. */
+  create(key: string, body: string): Promise<boolean>;
+  /** The object's size, or undefined when there is none. */
+  size(key: string): Promise<number | undefined>;
+  /** The object's bytes as they arrive, the whole read within `timeoutMs`; undefined when there is none. */
+  stream(key: string, timeoutMs: number): Promise<AsyncIterable<Uint8Array> | undefined>;
+  /** A presigned URL for `key` under `base` (the bucket's public address), valid `seconds`, `headers` signed. */
+  presign(method: 'GET' | 'PUT', key: string, base: string, seconds: number, headers?: Record<string, string>): string;
 }
 
 /** A store call gives up after this delay. */
@@ -76,19 +82,24 @@ export function signV4(
 }
 
 /**
- * A presigned GET URL (SigV4 query parameters, host the only signed header): https://docs.aws.amazon.com/AmazonS3/latest/API/sigv4-query-string-auth.html.
- * `url` is the object's address, its path already encoded.
+ * A presigned URL (SigV4 query parameters): https://docs.aws.amazon.com/AmazonS3/latest/API/sigv4-query-string-auth.html.
+ * `url` is the object's address, its path already encoded; `headers` (lowercase names) are signed with host, so the
+ * request must send them with these values.
  */
-export function presignV4(url: URL, credentials: Credentials, amzDate: string, seconds: number): string {
+export function presignV4(url: URL, credentials: Credentials, amzDate: string, seconds: number, method = 'GET', headers: Record<string, string> = {}): string {
+  const signed: Record<string, string> = { ...headers, host: url.host };
+  const names = Object.keys(signed).sort();
   const query: Record<string, string> = {
     'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
     'X-Amz-Credential': `${credentials.accessKeyId}/${amzDate.slice(0, 8)}/${credentials.region}/s3/aws4_request`,
     'X-Amz-Date': amzDate,
     'X-Amz-Expires': String(seconds),
-    'X-Amz-SignedHeaders': 'host',
+    'X-Amz-SignedHeaders': names.join(';'),
   };
   const canonicalQuery = Object.keys(query).sort().map((name) => `${uriEncode(name)}=${uriEncode(query[name]!)}`).join('&');
-  const canonicalRequest = ['GET', url.pathname, canonicalQuery, `host:${url.host}`, '', 'host', 'UNSIGNED-PAYLOAD'].join('\n');
+  const canonicalRequest = [
+    method, url.pathname, canonicalQuery, ...names.map((name) => `${name}:${signed[name]!.trim()}`), '', names.join(';'), 'UNSIGNED-PAYLOAD',
+  ].join('\n');
   return `${url.origin}${url.pathname}?${canonicalQuery}&X-Amz-Signature=${signature(canonicalRequest, amzDate, credentials).signature}`;
 }
 
@@ -96,9 +107,13 @@ export function createObjectStore(config: ObjectStoreConfig, options: { now?: ()
   const now = options.now ?? Date.now;
   const endpoint = new URL(config.endpoint);
 
-  async function request(method: 'GET' | 'PUT', key: string, body?: string | Buffer, contentType = 'text/plain'): Promise<Response> {
+  async function request(
+    method: 'GET' | 'PUT' | 'HEAD', key: string, body?: string | Buffer, contentType = 'text/plain',
+    options: { headers?: Record<string, string>; timeoutMs?: number } = {}
+  ): Promise<Response> {
     const path = `/${config.bucket}/${key}`;
     const headers: Record<string, string> = {
+      ...options.headers,
       host: endpoint.host,
       'x-amz-content-sha256': sha256Hex(body ?? ''),
       'x-amz-date': amzDateOf(now()),
@@ -112,7 +127,7 @@ export function createObjectStore(config: ObjectStoreConfig, options: { now?: ()
       // A redirect (another region, a misconfigured endpoint) is an error, never a request resent elsewhere.
       redirect: 'error',
       // A file gets 1 s more per MiB: STORE_TIMEOUT_MS alone is sized for the small job records.
-      signal: AbortSignal.timeout(STORE_TIMEOUT_MS + (typeof body === 'object' ? Math.ceil(body.length / 1048576) * 1000 : 0)),
+      signal: AbortSignal.timeout(options.timeoutMs ?? STORE_TIMEOUT_MS + (typeof body === 'object' ? Math.ceil(body.length / 1048576) * 1000 : 0)),
     });
   }
 
@@ -132,10 +147,30 @@ export function createObjectStore(config: ObjectStoreConfig, options: { now?: ()
       if (response.status === 404) return undefined;
       throw new Error(`Object storage GET failed: HTTP ${response.status}`);
     },
-    presignGet(key, base, seconds) {
+    async create(key, body) {
+      const response = await request('PUT', key, body, undefined, { headers: { 'if-none-match': '*' } });
+      await response.body?.cancel();
+      if (response.status === 412) return false;
+      if (!response.ok) throw new Error(`Object storage conditional PUT failed: HTTP ${response.status}`);
+      return true;
+    },
+    async size(key) {
+      const response = await request('HEAD', key);
+      if (response.status === 404) return undefined;
+      if (!response.ok) throw new Error(`Object storage HEAD failed: HTTP ${response.status}`);
+      return Number(response.headers.get('content-length'));
+    },
+    async stream(key, timeoutMs) {
+      const response = await request('GET', key, undefined, undefined, { timeoutMs });
+      if (response.ok && response.body) return response.body;
+      await response.body?.cancel();
+      if (response.status === 404) return undefined;
+      throw new Error(`Object storage GET failed: HTTP ${response.status}`);
+    },
+    presign(method, key, base, seconds, headers) {
       const url = new URL(base);
       url.pathname = `${url.pathname.replace(/\/$/, '')}/${key}`;
-      return presignV4(url, config, amzDateOf(now()), seconds);
+      return presignV4(url, config, amzDateOf(now()), seconds, method, headers);
     },
   };
 }

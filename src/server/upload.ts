@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { CarboneClient } from '../carbone/client.js';
-import type { UploadTemplateResult } from '../carbone/types.js';
 import { CarboneAuthError, CarboneError } from '../carbone/errors.js';
 import { formatError } from '../utils/errors.js';
 import { describeUpload } from '../tools/templates.js';
@@ -45,16 +44,7 @@ interface IssuedUpload {
 }
 
 export interface UploadIssuer {
-  issue(
-    request: { size: number; sha256: string; fields: UploadFields },
-    caller: UploadCaller,
-    options?: { ttlSeconds?: number; record?: true }
-  ): IssuedUpload & { nonce: string };
-}
-
-/** Where the route records what upload_template_file tickets stored, by nonce (see files.ts). */
-export interface UploadRecords {
-  put(nonce: string, result: UploadTemplateResult): Promise<void>;
+  issue(request: { size: number; sha256: string; fields: UploadFields }, caller: UploadCaller): IssuedUpload;
 }
 
 /** Who asked for the upload URL: who they are (callerIdFrom), the credential the upload will use, and when the caller's sign-in expires. */
@@ -87,9 +77,9 @@ export function createUploadIssuer(options: {
   const now = options.now ?? Date.now;
   const uploadUrl = new URL(UPLOAD_PATH, options.publicUrl).href;
   return {
-    issue(request, caller, { ttlSeconds = UPLOAD_TICKET_TTL_SECONDS, record } = {}) {
+    issue(request, caller) {
       const nowSeconds = Math.floor(now() / 1000);
-      const exp = Math.min(nowSeconds + ttlSeconds, caller.expiresAt ?? Infinity);
+      const exp = Math.min(nowSeconds + UPLOAD_TICKET_TTL_SECONDS, caller.expiresAt ?? Infinity);
       const ticket: UploadTicket = {
         exp,
         nonce: randomBytes(16).toString('hex'),
@@ -98,47 +88,45 @@ export function createUploadIssuer(options: {
         size: request.size,
         sha256: request.sha256.toLowerCase(),
         fields: request.fields,
-        ...(record && { record }),
       };
       return {
         uploadUrl,
         headers: { [UPLOAD_TICKET_HEADER]: options.sealer.seal(ticket) },
         expiresAt: exp,
-        nonce: ticket.nonce,
       };
     },
   };
 }
 
-/** How the body is doing: bytes read so far, whether it all arrived, and whether its SHA-256 was wrong. */
-interface BodyProgress {
+/** How the body is doing: bytes read so far, whether it all arrived, and whether it was not the expected file. */
+export interface BodyProgress {
   received: number;
   done: boolean;
   wrongHash?: boolean;
 }
 
 /**
- * The request body, counted and hashed as it streams. Its length is the ticket's (Content-Length is checked first,
- * and a body cut short throws), so only the hash is left to check: when it is wrong, `progress.wrongHash` records it
- * (however the client then wraps the error) and the throw comes before the final multipart boundary is sent, so
- * Carbone never receives a complete upload.
+ * A file's bytes, counted and hashed as they stream (the upload route's body, a staged file in files.ts). When they are
+ * not the expected `size` and `sha256`, `progress.wrongHash` records it (however the caller then wraps the error) and
+ * the throw comes before the final multipart boundary is sent, so Carbone never receives a complete upload.
  */
-async function* verifiedBody(req: IncomingMessage, ticket: UploadTicket, progress: BodyProgress): AsyncGenerator<Uint8Array> {
+export async function* verifiedBody(source: AsyncIterable<Uint8Array>, expected: { size: number; sha256: string }, progress: BodyProgress): AsyncGenerator<Uint8Array> {
   const hash = createHash('sha256');
-  for await (const chunk of req as AsyncIterable<Buffer>) {
+  for await (const chunk of source) {
     progress.received += chunk.length;
+    if (progress.received > expected.size) break;
     hash.update(chunk);
     yield chunk;
   }
   progress.done = true;
-  if (hash.digest('hex') !== ticket.sha256) {
+  if (progress.received !== expected.size || hash.digest('hex') !== expected.sha256) {
     progress.wrongHash = true;
     throw new Error('Upload refused: wrong SHA-256');
   }
 }
 
 /** The multipart fields, in the order Carbone needs (versioning, id and salt before the file). */
-export function uploadFormFields(ticket: UploadTicket): Array<[string, string]> {
+export function uploadFormFields(ticket: Pick<UploadTicket, 'fields' | 'nonce'>): Array<[string, string]> {
   const f = ticket.fields;
   const fields: Array<[string, string]> = f.versioning
     ? [['versioning', 'true'], ...(f.id ? [['id', f.id] as [string, string]] : [])]
@@ -172,7 +160,6 @@ export function createUploadRoute(options: {
   maxBytes: number;
   exchange?: (subjectToken: string, signal: AbortSignal) => Promise<string>;
   disabledTools?: ReadonlySet<ToolName>;
-  records?: UploadRecords;
 }): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   /** The tickets being uploaded on this instance, by nonce; and how many each caller has (not the server's own key). */
   const active = new Set<string>();
@@ -239,11 +226,6 @@ export function createUploadRoute(options: {
         content: verifiedBody(req, ticket, progress),
         timeoutMs: UPLOAD_TIMEOUT_MS,
       }, { apiKey, signal: gone.signal });
-      // Recorded before answering: the client calls the tool again as soon as it gets the 2xx.
-      if (ticket.record) {
-        if (!options.records) throw new Error('Upload records are not configured');
-        await options.records.put(ticket.nonce, result);
-      }
       const { text, structuredContent } = describeUpload(result, ticket.fields.name, options.disabledTools);
       sendJson(res, req, 200, { ...structuredContent, message: text });
     } catch (err) {
@@ -251,7 +233,7 @@ export function createUploadRoute(options: {
       if (progress.wrongHash) {
         return sendJson(res, req, 400, {
           error: 'The file sent does not have the SHA-256 the upload URL was issued for: nothing was stored. ' +
-            (ticket.record ? 'Check the file, then send it again.' : 'Check the file, then call upload_template with requestUploadUrl again.'),
+            'Check the file, then call upload_template with requestUploadUrl again.',
         });
       }
       if (err instanceof AuthorizationServerUnavailableError) {

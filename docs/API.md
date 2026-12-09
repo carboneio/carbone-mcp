@@ -557,9 +557,9 @@ Carbone stops an async render after 10 minutes, and calls the webhook once witho
 The server supports the draft [MCP File Uploads and Downloads extension](https://github.com/modelcontextprotocol/experimental-ext-file-uploads) (`io.modelcontextprotocol/files`): files move between the client and the server directly, never through the conversation. The extension is a draft and will change; this support follows it, and goes if it does. Today Claude supports it, for connectors added from its directory ([Claude's guide](https://claude.com/docs/connectors/building/files)).
 
 - **Downloads.** When a call declares that its client accepts files, a document that would come back as a one-time link (`render_document`, `convert_document`, `get_render_result`) or as base64 (`download_template`) is stored in the bucket and returned as a download target: a URL signed for 1 hour, which only the client sees. Calls that declare nothing get the usual result.
-- **Uploads.** [`upload_template_file`](#upload_template_file) takes two calls. The first returns an upload target, this server's `/upload` route ([Upload URLs](#upload-urls)), where the client sends the file: it is stored in Carbone with an expiry of 2 hours. The second call confirms it and applies the name, tags and the expiry asked for (none by default). A file whose second call never comes deletes itself.
+- **Uploads.** [`upload_template_file`](#upload_template_file) takes two calls. The first returns an upload target: a URL on the bucket, signed for 25 minutes, for one write of the declared size, under `uploads/`. The client sends the file there; no credential travels with it. The second call, with the client's current sign-in, checks the file (size and SHA-256), marks the upload used so it is stored once, then streams it into Carbone with all its fields. Nothing reaches Carbone before that second call, and a file it never comes for stays in the bucket until the lifecycle rule removes it.
 
-Requirements, HTTP only: `MCP_TICKET_SECRET`, the five `MCP_S3_*` variables, and `MCP_FILES_URL`, the bucket's public https address (`https://<bucket>.<S3 host>`, or `https://<S3 host>/<bucket>` for path-style access). Add a lifecycle rule deleting `files/` and `uploads/` objects after 1 day. A client may accept only hosts it knows: Claude needs both the server's and the bucket's hosts approved for the connector.
+Requirements, HTTP only: `MCP_TICKET_SECRET`, the five `MCP_S3_*` variables, and `MCP_FILES_URL`, the bucket's public https address (`https://<bucket>.<S3 host>`, or `https://<S3 host>/<bucket>` for path-style access). Add a lifecycle rule deleting `files/` and `uploads/` objects after 1 day. The bucket must honor `If-None-Match: *` on PUT (AWS S3 and most S3-compatible services do). A client may accept only hosts it knows: Claude needs the bucket's host approved for the connector.
 
 ## Transport modes
 
@@ -701,7 +701,7 @@ curl http://localhost:3000/health
 **Response:**
 ```json
 {
-  "mcp":    { "version": "2.6.0" },
+  "mcp":    { "version": "2.6.1" },
   "carbone": { "version": "5.x.x" }
 }
 ```
@@ -722,7 +722,7 @@ The `carbone` field reflects backend connectivity:
 In HTTP mode, the server writes one [logfmt](https://brandur.org/logfmt) line per event on stderr, starting with `level=`, so log viewers detect the level:
 
 ```
-level=info msg="running in HTTP mode" version=2.6.0 skills=carbone@x.x.x mcp=http://0.0.0.0:3000/ health=http://0.0.0.0:3000/health
+level=info msg="running in HTTP mode" version=2.6.1 skills=carbone@x.x.x mcp=http://0.0.0.0:3000/ health=http://0.0.0.0:3000/health
 level=info msg=request method=POST path=/ status=200 ms=412 ip=203.0.113.7 mcp=tools/call tool=render_document proto=2025-11-25 ua=claude-code/2.1 user=sub:42 oauth_client=example-client outcome=ok rid=9f2c1a7b04d6e358
 level=error msg=request method=POST path=/ status=200 ms=60012 ip=203.0.113.7 mcp=tools/call tool=convert_document user=key:3445f6f99c76 outcome=error error_type=upstream error="Carbone API request timed out after 60 s." rid=0f7090b8c1d2e3f4
 ```

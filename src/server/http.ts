@@ -203,17 +203,15 @@ export async function startHttpServer(options: {
   // Upload URLs are issued by upload_template; an async render is started by render_document and read by get_render_result.
   const uploadUrls = !disabledTools.has('upload_template');
   const asyncRenders = !disabledTools.has('render_document') && !disabledTools.has('get_render_result');
+  const uploadSealer = tickets && uploadUrls && createUploadSealer(tickets.secret, tickets.publicUrl);
+  const uploadIssuer = uploadSealer && createUploadIssuer({ sealer: uploadSealer, publicUrl: tickets.publicUrl });
+  const handleUpload = uploadSealer && createUploadRoute({ sealer: uploadSealer, client, maxBytes: maxFileBytes, exchange: oauthGate?.exchangeForUpload, disabledTools });
   const bucket = tickets && jobStore && !('dir' in jobStore) ? createObjectStore(jobStore) : undefined;
-  // upload_template_file sends its files through the upload route too, so it needs the sealer without upload URLs.
-  const fileUploads = !!(options.filesUrl && bucket) && !disabledTools.has('upload_template_file');
-  const uploadSealer = tickets && (uploadUrls || fileUploads) && createUploadSealer(tickets.secret, tickets.publicUrl);
-  const issuer = uploadSealer && createUploadIssuer({ sealer: uploadSealer, publicUrl: tickets.publicUrl });
-  const uploadIssuer = uploadUrls ? issuer : undefined;
+  // Experimental (MCP_FILES_URL): nothing below changes without it.
   const files = options.filesUrl && bucket && tickets ? createFileTransfers({
     client, store: bucket, filesUrl: options.filesUrl, secret: tickets.secret, publicUrl: tickets.publicUrl,
-    ...(fileUploads && issuer && { uploads: issuer }), maxFileBytes, disabledTools,
+    uploads: !disabledTools.has('upload_template_file'), maxFileBytes, disabledTools,
   }) : undefined;
-  const handleUpload = uploadSealer && createUploadRoute({ sealer: uploadSealer, client, maxBytes: maxFileBytes, exchange: oauthGate?.exchangeForUpload, disabledTools, records: files?.records });
   const store = asyncRenders && jobStore && ('dir' in jobStore ? createDirStore(jobStore.dir, { maxAgeMs: JOB_TTL_SECONDS * 1000 }) : bucket);
   const jobs = tickets && store && createJobs({ secret: tickets.secret, publicUrl: tickets.publicUrl, store });
   const bodyPaths = [mcpPath, ...(handleUpload ? [UPLOAD_PATH] : []), ...(jobs ? [WEBHOOK_PATH] : [])];
@@ -257,7 +255,9 @@ export async function startHttpServer(options: {
   // client-sent values (e.g. a requested protocol version): log() keeps 300 printable ASCII characters.
   const onerror = (err: Error) => log(requestLog.getStore() ? 'warn' : 'error', { msg: 'MCP error', error: err.message });
   const mcpHandler = createMcpHandler(({ era }) => {
-    const mcpServer = new McpServer(serverInfo(version), serverOptions);
+    // File transfers need protocol revision 2026-07-28: a 2025-era client gets the server as without MCP_FILES_URL.
+    const withFiles = files && era !== 'legacy';
+    const mcpServer = new McpServer(serverInfo(version), withFiles ? serverOptions : baseOptions);
     // HTTP clients are remote: they may neither write outputPath to the server's disk nor read
     // local paths from it (that would expose server files such as /proc/self/environ).
     registerTools(mcpServer, client, {
@@ -267,7 +267,7 @@ export async function startHttpServer(options: {
       maxFileBytes,
       ...(uploadIssuer && { uploads: uploadIssuer }),
       ...(jobs && { jobs }),
-      ...(files && { files }),
+      ...(withFiles && { files }),
       skill,
     }, disabledTools);
     registerResources(mcpServer, client, disabledTools);

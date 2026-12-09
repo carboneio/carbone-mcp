@@ -44,8 +44,6 @@ export interface UploadTicket {
   size: number;
   sha256: string;
   fields: UploadFields;
-  /** upload_template_file: the route records the stored template under the nonce, for the tool's second call. */
-  record?: true;
 }
 
 export type UploadTicketSealer = Sealer<UploadTicket>;

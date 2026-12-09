@@ -2,12 +2,13 @@ import { describe, test, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { CarboneClient } from '../../src/carbone/client.js';
 import { startHttpServer } from '../../src/server/http.js';
 
 /**
  * Experimental file transfers (io.modelcontextprotocol/files) end to end, over raw 2026-07-28 requests: a mock
- * Carbone, a fake S3 bucket for the files and upload records, and this server's /upload route as the upload target.
+ * Carbone, and a fake S3 bucket that keeps the files, takes the uploads and honors If-None-Match like S3.
  */
 
 const FILES = 'io.modelcontextprotocol/files';
@@ -21,7 +22,6 @@ let httpServer: Server;
 let base: string;
 let s3Url: string;
 const objects = new Map<string, Buffer>();
-let patches: Array<{ path: string; body: Record<string, unknown> }> = [];
 let uploads: Array<{ fields: string }> = [];
 const signals = ['SIGTERM', 'SIGINT'] as const;
 let listenersBefore: unknown[][] = [];
@@ -37,10 +37,14 @@ beforeAll(async () => {
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
       const path = new URL(req.url!, 'http://s3').pathname;
-      if (req.method === 'PUT') objects.set(path, Buffer.concat(chunks));
       const object = objects.get(path);
-      if (req.method === 'GET' && object === undefined) return res.writeHead(404).end();
-      res.writeHead(200).end(req.method === 'GET' ? object : undefined);
+      if (req.method === 'PUT') {
+        if (req.headers['if-none-match'] === '*' && object) return res.writeHead(412).end();
+        objects.set(path, Buffer.concat(chunks));
+        return res.writeHead(200).end();
+      }
+      if (!object) return res.writeHead(404).end();
+      res.writeHead(200, { 'Content-Length': object.length }).end(req.method === 'GET' ? object : undefined);
     });
   });
   carbone = createServer((req, res) => {
@@ -61,10 +65,6 @@ beforeAll(async () => {
       if (req.method === 'POST' && req.url === '/template') {
         uploads.push({ fields: body.toString('latin1') });
         return json({ id: '1530905183164918624', versionId: 'ab'.repeat(32), type: 'docx', size: TEMPLATE.length, deployedAt: 0 });
-      }
-      if (req.method === 'PATCH') {
-        patches.push({ path: req.url!, body: JSON.parse(body.toString()) });
-        return json({ versionId: 'ab'.repeat(32) });
       }
       res.writeHead(404).end();
     });
@@ -95,7 +95,6 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-  patches = [];
   uploads = [];
 });
 
@@ -151,6 +150,17 @@ describe('discovery', () => {
     }
   });
 
+  test('a 2025-era client gets the server as without file transfers', async () => {
+    const client = new Client({ name: 'legacy', version: '0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: 'Bearer k' } } }));
+    try {
+      expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('upload_template_file');
+      expect((client.getServerCapabilities() as { extensions?: Record<string, unknown> }).extensions?.[FILES]).toBeUndefined();
+    } finally {
+      await client.close();
+    }
+  });
+
   test('upload_template_file is listed with an x-mcp-file argument', async () => {
     const { body } = await mcp('tools/list');
     const tool = body.result!['tools'].find((t: { name: string }) => t.name === 'upload_template_file');
@@ -203,17 +213,20 @@ describe('downloads', () => {
 });
 
 describe('uploads', () => {
-  /** The first call, then the file sent to the target (this server's /upload), as a client does. */
-  async function firstCallAndSend(args = fileArgs()) {
+  /** The first call, then the file PUT to the target as a client does: `body` defaults to the declared file. */
+  async function firstCallAndSend(args = fileArgs(), body = TEMPLATE) {
     const first = await mcp('tools/call', { name: 'upload_template_file', arguments: args }, { upload: {} });
     const result = first.body.result!;
     expect(result['resultType']).toBe('upload_required');
     const [target] = result['uploads'];
-    expect(target).toMatchObject({ fileId: 'file-1', method: 'POST', credentials: 'omit', url: 'https://mcp.example.test/upload' });
-    expect(target.headers['Content-Type']).toBe('application/octet-stream');
-    const sent = await fetch(`${base}/upload`, { method: 'POST', headers: target.headers, body: TEMPLATE });
-    return { requestState: result['requestState'] as string, sent };
+    expect(target).toMatchObject({ fileId: 'file-1', method: 'PUT', credentials: 'omit', headers: { 'If-None-Match': '*' } });
+    // A staging place on the bucket, signed for this size and one write.
+    expect(target.url).toMatch(new RegExp(`^${s3Url}/files/uploads/[0-9a-f]{32}\\?.*X-Amz-Expires=1500&X-Amz-SignedHeaders=content-length%3Bhost%3Bif-none-match&`));
+    const sent = await fetch(target.url, { method: 'PUT', headers: target.headers, body });
+    return { requestState: result['requestState'] as string, target, sent };
   }
+  const second = (requestState: string, args = fileArgs()) =>
+    mcp('tools/call', { name: 'upload_template_file', arguments: args, requestState }, { upload: {} });
 
   test('a call not declaring uploads is refused with -32021 (HTTP 400), and nothing is stored', async () => {
     const { status, body } = await mcp('tools/call', { name: 'upload_template_file', arguments: fileArgs() });
@@ -222,49 +235,69 @@ describe('uploads', () => {
     expect(uploads).toHaveLength(0);
   });
 
-  test('first call, upload, second call: the template is stored with a staging expiry, then confirmed with its metadata', async () => {
+  test('first call, upload, second call: nothing reaches Carbone before the second call, which stores it with every field', async () => {
     const { requestState, sent } = await firstCallAndSend();
     expect(sent.status).toBe(200);
-    // Staged: no name or tags yet, and an expiry, so it deletes itself if the second call never comes.
-    expect(uploads[0]!.fields).toMatch(/name="expireAt"\r\n\r\n\d+/);
-    expect(uploads[0]!.fields).not.toContain('Invoice');
+    expect(uploads).toHaveLength(0);
+    const { body } = await second(requestState);
+    expect(body.result!['structuredContent']).toMatchObject({ id: '1530905183164918624', versionId: 'ab'.repeat(32), name: 'Invoice' });
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]!.fields).toContain('name="name"\r\n\r\nInvoice');
+    expect(uploads[0]!.fields).toContain('name="tags"\r\n\r\n["billing"]');
+    expect(uploads[0]!.fields).toContain(TEMPLATE.toString('latin1'));
+  });
 
-    const second = await mcp('tools/call', { name: 'upload_template_file', arguments: fileArgs(), requestState }, { upload: {} });
-    expect(second.body.result!['structuredContent']).toMatchObject({ id: '1530905183164918624', versionId: 'ab'.repeat(32), name: 'Invoice' });
-    expect(patches).toEqual([{ path: `/template/${'ab'.repeat(32)}`, body: { name: 'Invoice', tags: ['billing'], expireAt: 0 } }]);
+  test('the target takes one write; a requestState is used once (-32602), never storing the template twice', async () => {
+    const { requestState, target } = await firstCallAndSend();
+    expect((await fetch(target.url, { method: 'PUT', headers: target.headers, body: TEMPLATE })).status).toBe(412);
+    expect((await second(requestState)).body.result!['structuredContent']).toBeDefined();
+    const replay = await second(requestState);
+    expect(replay.body.error?.code).toBe(-32602);
+    expect(uploads).toHaveLength(1);
   });
 
   test('without a name, the template takes the file name', async () => {
     const args = fileArgs({ name: undefined });
     const { requestState } = await firstCallAndSend(args);
-    await mcp('tools/call', { name: 'upload_template_file', arguments: args, requestState }, { upload: {} });
-    expect(patches[0]!.body).toMatchObject({ name: 'invoice.docx' });
+    await second(requestState, args);
+    expect(uploads[0]!.fields).toContain('name="name"\r\n\r\ninvoice.docx');
+  });
+
+  test('a file other than the one declared (same size) is refused, and Carbone stores nothing', async () => {
+    const other = Buffer.from(TEMPLATE.map((b) => b ^ 1));
+    const { requestState } = await firstCallAndSend(fileArgs(), other);
+    expect((await second(requestState)).body.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('SHA-256 differs') }] });
+    expect(uploads).toHaveLength(0);
+    // Refused before the state is used: the same answer again, never -32602.
+    expect((await second(requestState)).body.result).toMatchObject({ isError: true });
   });
 
   test('a second call with other arguments, or a forged state, is refused with -32602', async () => {
     const { requestState } = await firstCallAndSend();
-    const changed = await mcp('tools/call', { name: 'upload_template_file', arguments: fileArgs({ name: 'Other' }), requestState }, { upload: {} });
-    expect(changed.body.error?.code).toBe(-32602);
+    expect((await second(requestState, fileArgs({ name: 'Other' }))).body.error?.code).toBe(-32602);
     // A character changed in the middle, then 10 from either end, as Anthropic's checklist does.
     for (const at of [Math.floor(requestState.length / 2), 10, requestState.length - 11]) {
       const forged = requestState.slice(0, at) + (requestState[at] === 'A' ? 'B' : 'A') + requestState.slice(at + 1);
-      const res = await mcp('tools/call', { name: 'upload_template_file', arguments: fileArgs(), requestState: forged }, { upload: {} });
-      expect(res.body.error?.code).toBe(-32602);
+      expect((await second(forged)).body.error?.code).toBe(-32602);
     }
-    expect(patches).toHaveLength(0);
+    expect(uploads).toHaveLength(0);
+    // Refusals do not consume it: the right call still works.
+    expect((await second(requestState)).body.result!['structuredContent']).toBeDefined();
   });
 
-  test('a second call before the file arrived reports it, and changes nothing', async () => {
+  test('a second call before the file arrived reports it, and does not use up the requestState', async () => {
     const first = await mcp('tools/call', { name: 'upload_template_file', arguments: fileArgs() }, { upload: {} });
-    const second = await mcp('tools/call', { name: 'upload_template_file', arguments: fileArgs(), requestState: first.body.result!['requestState'] }, { upload: {} });
-    expect(second.body.result).toMatchObject({ isError: true, content: [{ text: 'The file was not received: send it again.' }] });
-    expect(patches).toHaveLength(0);
+    const state = first.body.result!['requestState'];
+    expect((await second(state)).body.result).toMatchObject({ isError: true, content: [{ text: 'The file was not received: send it again.' }] });
+    const [target] = first.body.result!['uploads'];
+    await fetch(target.url, { method: 'PUT', headers: target.headers, body: TEMPLATE });
+    expect((await second(state)).body.result!['structuredContent']).toBeDefined();
   });
 
-  test('a file over the limit or with an invalid digest is refused before any upload target', async () => {
-    const big = await mcp('tools/call', { name: 'upload_template_file', arguments: fileArgs({ file: { ...fileArgs().file, size: 2 * 1024 * 1024 } }) }, { upload: {} });
-    expect(big.body.result).toMatchObject({ isError: true });
-    const bad = await mcp('tools/call', { name: 'upload_template_file', arguments: fileArgs({ file: { ...fileArgs().file, digest: { algorithm: 'sha-256', value: 'x' } } }) }, { upload: {} });
-    expect(bad.body.result).toMatchObject({ isError: true });
+  test('refused before any target: an empty file, inline data, a file over the limit, an invalid digest', async () => {
+    for (const file of [{ size: 0 }, { data: 'aGk=' }, { size: 2 * 1024 * 1024 }, { digest: { algorithm: 'sha-256', value: 'x' } }]) {
+      const { body } = await mcp('tools/call', { name: 'upload_template_file', arguments: fileArgs({ file: { ...fileArgs().file, ...file } }) }, { upload: {} });
+      expect(body.result).toMatchObject({ isError: true });
+    }
   });
 });

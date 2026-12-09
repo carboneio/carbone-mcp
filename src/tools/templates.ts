@@ -336,8 +336,7 @@ function issueUploadUrl(
       `The URL accepts only this file (${size} bytes, this SHA-256): any other is refused and nothing is stored. ` +
       'If the request cannot reach the server, the code sandbox network settings may have to allow its domain.',
     ].join('\n');
-    const { nonce: _nonce, ...shown } = issued;
-    return { content: [{ type: 'text' as const, text }], structuredContent: shown };
+    return { content: [{ type: 'text' as const, text }], structuredContent: { ...issued } };
   } catch (error) {
     return fail(formatError(error));
   }

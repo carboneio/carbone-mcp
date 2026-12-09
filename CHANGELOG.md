@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [2.6.1] - 2026-12-09
+
+### Changed
+
+- File transfers (experimental): `upload_template_file` now has the client send the file to the bucket, and stores it in Carbone only once the second call confirms it. The upload target no longer carries the user's sign-in, so it stays valid 25 minutes however soon that sign-in expires, and the bucket's host is the only one Claude needs approved. Clients on the 2025 protocol, which cannot use file transfers, no longer see `upload_template_file`. Without `MCP_FILES_URL`, nothing changes.
+
+---
+
 ## [2.6.0] - 2026-12-09
 
 ### Added

@@ -3,14 +3,13 @@ import { basename, extname } from 'node:path';
 import { z } from 'zod';
 import { ProtocolError, type JSONRPCRequest, type ServerContext, type ServerExtension } from '@modelcontextprotocol/server';
 import { callOptionsFrom, type CarboneClient } from '../carbone/client.js';
-import type { UploadTemplateResult } from '../carbone/types.js';
 import { formatError } from '../utils/errors.js';
 import { getMimeType } from '../utils/file.js';
 import { describeUpload, uploadTemplateFileSchemaFor, uploadTemplateFileToolName } from '../tools/templates.js';
 import { type ToolName, NO_TOOLS } from '../tools/toolNames.js';
 import { Sealer } from './sealer.js';
-import type { FileStore, ObjectStore } from './objectStore.js';
-import { type UploadIssuer, type UploadRecords, uploadCallerFrom } from './upload.js';
+import type { FileStore } from './objectStore.js';
+import { type BodyProgress, uploadFormFields, verifiedBody } from './upload.js';
 import { callerIdFrom } from './caller.js';
 import { log, withOutcome } from './log.js';
 
@@ -20,8 +19,9 @@ import { log, withOutcome } from './log.js';
  *
  * Downloads: when a call declares them, a document that would come back as a one-time Carbone link is fetched once,
  * stored in the bucket, and returned as a download target (a presigned GET URL the client fetches itself).
- * Uploads: upload_template_file answers its first call with an upload target, the /upload route (upload.ts), which
- * streams the file into Carbone with a short expiry and records the result; the second call applies the metadata.
+ * Uploads: upload_template_file answers its first call with an upload target, a presigned PUT into the bucket's staging
+ * area (size signed, one write only); the second call, made with the client's current credential, confirms the file,
+ * consumes its requestState, then streams the file into Carbone, hashed on the way. No credential leaves the server.
  */
 
 export const FILES_EXTENSION = 'io.modelcontextprotocol/files';
@@ -29,14 +29,15 @@ export const FILES_EXTENSION = 'io.modelcontextprotocol/files';
 const MIN_REVISION = '2026-07-28';
 /** Download URLs live about an hour, as clients expect. */
 const DOWNLOAD_SECONDS = 3600;
-/** Upload URLs: clients may start sending up to 20 minutes after the target is returned. */
+/** Upload targets: clients may start sending up to 20 minutes after the target is returned. */
 const UPLOAD_TARGET_SECONDS = 25 * 60;
-/** An upload's requestState outlives its target. */
+/** An upload's requestState outlives its target, so a transfer started late still has time for the retry. */
 const STATE_SECONDS = 3600;
-/** An uploaded template deletes itself after this, unless the second call confirms it. */
-const STAGING_SECONDS = 2 * 3600;
-/** -32021: the call lacks a client capability the tool needs (defined by the extension). */
+/** The retry streams the file into Carbone within this: clients wait 60 s for a tool call. */
+const FINALIZE_TIMEOUT_MS = 50_000;
+/** The extension's errors: a capability the call did not declare, and a requestState or binding that fails. */
 const MISSING_CAPABILITY = -32021;
+const INVALID_PARAMS = -32602;
 
 type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean; structuredContent?: Record<string, unknown>; _meta?: Record<string, unknown> };
 type FileBytes = { buffer: Buffer; filename: string };
@@ -102,7 +103,7 @@ function createDownloads(client: CarboneClient, store: FileStore, baseUrl: strin
           downloads: [{
             name, mimeType, size: buffer.length,
             digest: { algorithm: 'sha-256', value: createHash('sha256').update(buffer).digest('base64url') },
-            url: store.presignGet(key, baseUrl, DOWNLOAD_SECONDS),
+            url: store.presign('GET', key, baseUrl, DOWNLOAD_SECONDS),
             credentials: 'omit',
           }],
         },
@@ -118,24 +119,6 @@ function createDownloads(client: CarboneClient, store: FileStore, baseUrl: strin
   };
 }
 
-/** Upload records in the shared store, sealed like async render results, under a hash of the ticket's nonce. */
-interface UploadRecord { exp: number; nonce: string; result: UploadTemplateResult }
-
-function createUploadRecords(store: ObjectStore, secret: Buffer, publicUrl: string): UploadRecords & { get(nonce: string): Promise<UploadTemplateResult | undefined> } {
-  const sealer = new Sealer<UploadRecord>(secret, publicUrl, 'upload record');
-  const key = (nonce: string) => `uploads/${createHash('sha256').update(nonce).digest('hex')}`;
-  return {
-    async put(nonce, result) {
-      await store.put(key(nonce), sealer.seal({ exp: Math.floor(Date.now() / 1000) + STATE_SECONDS, nonce, result }));
-    },
-    async get(nonce) {
-      const stored = await store.get(key(nonce));
-      const record = stored === undefined ? undefined : sealer.open(stored);
-      return record?.nonce === nonce ? record.result : undefined;
-    },
-  };
-}
-
 /** Members sorted at every level, so two calls with the same arguments compare equal whatever their order. */
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -143,8 +126,10 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
-/** What requestState carries: the call it was issued for (b), and the upload ticket's nonce (n). */
-interface UploadState { exp: number; b: string; n: string }
+/** What requestState carries: the call it binds (b), and its staged file: key, size and SHA-256 in hex. */
+interface UploadState { exp: number; b: string; k: string; z: number; h: string }
+
+const storeError = (msg: string, err: unknown) => log('warn', { msg, error: err instanceof Error ? err.message : String(err) });
 
 export function createFileTransfers(options: {
   client: CarboneClient;
@@ -153,17 +138,17 @@ export function createFileTransfers(options: {
   filesUrl: string;
   secret: Buffer;
   publicUrl: string;
-  /** upload_template_file is off without it (or when MCP_ENABLED_TOOLS leaves it out). */
-  uploads?: UploadIssuer;
+  /** Serve upload_template_file (off when MCP_ENABLED_TOOLS leaves it out). */
+  uploads: boolean;
   maxFileBytes: number;
   disabledTools?: ReadonlySet<ToolName>;
-}): FileTransfers & { records: UploadRecords } {
-  const { client, store, uploads, maxFileBytes, disabledTools = NO_TOOLS } = options;
-  const records = createUploadRecords(store, options.secret, options.publicUrl);
+}): FileTransfers {
+  const { client, store, filesUrl, uploads, maxFileBytes, disabledTools = NO_TOOLS } = options;
   const states = new Sealer<UploadState>(options.secret, options.publicUrl, 'upload state');
   const input = z.object(uploadTemplateFileSchemaFor(maxFileBytes));
-  const binding = (ctx: ServerContext, args: unknown) =>
-    createHash('sha256').update(`${uploadTemplateFileToolName}\0${callerIdFrom(ctx)}\0${canonicalJson(args)}`).digest('base64url');
+  // The tool, the principal, the arguments and the file's target: what a retry must match.
+  const binding = (ctx: ServerContext, args: unknown, key: string) =>
+    createHash('sha256').update(`${uploadTemplateFileToolName}\0${callerIdFrom(ctx)}\0${key}\0${canonicalJson(args)}`).digest('base64url');
 
   /** upload_template_file, both calls. Protocol errors are thrown, which a tool handler could not do. */
   const answerUpload = withOutcome(async (request: JSONRPCRequest, ctx: ServerContext): Promise<object> => {
@@ -175,13 +160,14 @@ export function createFileTransfers(options: {
     const nowSeconds = Math.floor(Date.now() / 1000);
 
     if (state === undefined) {
+      // No inline contents (maxInlineBytes is not offered), whether or not the call declared the extension.
       if (isObject(raw['file']) && 'data' in raw['file']) return fail('This server does not take file contents in the call: send the file itself.');
+      if (file.size === 0) return fail('The file is empty.');
       if (!declaredFiles(ctx.mcpReq.envelope).upload) {
         throw new ProtocolError(MISSING_CAPABILITY, "This app can't send files to this connector, so the tool didn't run.", {
           requiredCapabilities: { extensions: { [FILES_EXTENSION]: { upload: {} } } },
         });
       }
-      if (file.size === 0) return fail('The file is empty.');
       if (file.size > maxFileBytes) return fail(`The file is ${file.size} bytes, over this server's limit of ${maxFileBytes} bytes.`);
       if (!/^[\w-]{43}$/.test(file.digest.value)) return fail('The file digest must be its SHA-256 in base64url.');
       try {
@@ -189,57 +175,79 @@ export function createFileTransfers(options: {
       } catch (error) {
         return fail(formatError(error));
       }
-      // Stored with a short expiry, so a file whose second call never comes deletes itself.
-      const issued = uploads!.issue(
-        { size: file.size, sha256: Buffer.from(file.digest.value, 'base64url').toString('hex'), fields: { versioning: fields.versioning, id: fields.id, expireAt: nowSeconds + STAGING_SECONDS } },
-        uploadCallerFrom(ctx),
-        { ttlSeconds: UPLOAD_TARGET_SECONDS, record: true }
-      );
+      // A staging place of its own, written once at the declared size: a different file or a second write is refused.
+      const key = `uploads/${randomBytes(16).toString('hex')}`;
       return {
         resultType: 'upload_required',
         content: [],
         uploads: [{
-          fileId: file.id, url: issued.uploadUrl, method: 'POST', credentials: 'omit',
-          // octet-stream: the /upload route reads the raw body, never a form or JSON.
-          headers: { ...issued.headers, 'Content-Type': 'application/octet-stream' },
+          fileId: file.id,
+          url: store.presign('PUT', key, filesUrl, UPLOAD_TARGET_SECONDS, { 'content-length': String(file.size), 'if-none-match': '*' }),
+          method: 'PUT',
+          headers: { 'If-None-Match': '*' },
+          credentials: 'omit',
         }],
-        requestState: states.seal({ exp: nowSeconds + STATE_SECONDS, b: binding(ctx, raw), n: issued.nonce }),
+        requestState: states.seal({
+          exp: nowSeconds + STATE_SECONDS, b: binding(ctx, raw, key), k: key, z: file.size,
+          h: Buffer.from(file.digest.value, 'base64url').toString('hex'),
+        }),
       };
     }
 
+    // The retry, in the order the extension sets: state, binding, bytes, consume, finalize.
     const opened = typeof state === 'string' ? states.open(state) : undefined;
-    if (!opened) throw new ProtocolError(-32602, 'This upload has expired or is not valid: send the file again.');
-    if (opened.b !== binding(ctx, raw)) throw new ProtocolError(-32602, 'This call does not match the one the file was sent for.');
-    let result: UploadTemplateResult | undefined;
+    if (!opened) throw new ProtocolError(INVALID_PARAMS, 'This upload has expired or is not valid: send the file again.');
+    if (opened.b !== binding(ctx, raw, opened.k)) throw new ProtocolError(INVALID_PARAMS, 'This call does not match the one the file was sent for.');
+    // Confirmed before the state is used: the staged file is there, at the declared size, with the declared SHA-256.
+    // The target wrote it once and can no longer change it, so this is the copy finalized below.
+    const check: BodyProgress = { received: 0, done: false };
     try {
-      result = await records.get(opened.n);
+      if (await store.size(opened.k) !== opened.z) return fail('The file was not received: send it again.');
+      const staged = await store.stream(opened.k, FINALIZE_TIMEOUT_MS);
+      if (!staged) return fail('The file was not received: send it again.');
+      for await (const _ of verifiedBody(staged, { size: opened.z, sha256: opened.h }, check)) { /* hashing */ }
     } catch (err) {
-      log('warn', { msg: 'upload_template_file: the bucket cannot be read', error: err instanceof Error ? err.message : String(err) });
+      if (check.wrongHash) return fail('The file received is not the one declared (its SHA-256 differs): nothing was stored.');
+      storeError('upload_template_file: the bucket cannot be read', err);
       return fail('Could not confirm the upload: try again in a few seconds.');
     }
-    if (!result) return fail('The file was not received: send it again.');
+    let first: boolean;
     try {
-      // Confirms the upload: the metadata, and the expiry asked for (none by default) instead of the staging one.
-      const { category, comment, tags, deployedAt, expireAt = 0 } = fields;
-      const name = fields.name ?? (file.name?.slice(0, 200) || undefined);
-      await client.updateTemplate({
-        templateId: 'versionId' in result ? result.versionId : result.templateId,
-        name, category, comment, tags, deployedAt, expireAt,
+      // Kept until the bucket's lifecycle rule removes it, long after the requestState expires.
+      first = await store.create(`${opened.k}.used`, '');
+    } catch (err) {
+      storeError('upload_template_file: the bucket cannot be written', err);
+      return fail('Could not confirm the upload: try again in a few seconds.');
+    }
+    if (!first) throw new ProtocolError(INVALID_PARAMS, 'This upload was already used.');
+
+    const name = fields.name ?? (file.name?.slice(0, 200) || undefined);
+    const progress: BodyProgress = { received: 0, done: false };
+    try {
+      const staged = await store.stream(opened.k, FINALIZE_TIMEOUT_MS);
+      if (!staged) return fail('The file was not received: send it again.');
+      const { versioning, id, category, comment, tags, deployedAt, expireAt } = fields;
+      const result = await client.uploadTemplateStream({
+        // The staging key's random part salts a legacy (versioning: false) upload, as the ticket nonce does.
+        fields: uploadFormFields({ nonce: opened.k.slice(8), fields: { versioning, id, name, category, comment, tags, deployedAt, expireAt } }),
+        size: opened.z,
+        // Checked again as it streams: a read that differs from the confirmed one stops before Carbone stores it.
+        content: verifiedBody(staged, { size: opened.z, sha256: opened.h }, progress),
+        timeoutMs: FINALIZE_TIMEOUT_MS,
       }, callOptionsFrom(ctx));
-      const stored = deployedAt !== undefined && 'versionId' in result ? { ...result, deployedAt } : result;
-      const { text, structuredContent } = describeUpload(stored, name, disabledTools);
+      const { text, structuredContent } = describeUpload(result, name, disabledTools);
       return { content: [{ type: 'text', text }], structuredContent };
     } catch (error) {
+      if (progress.wrongHash) return fail('The file received is not the one declared (its SHA-256 differs): nothing was stored.');
       return fail(formatError(error));
     }
   });
 
-  const served = !!uploads && !disabledTools.has(uploadTemplateFileToolName);
+  const served = uploads && !disabledTools.has(uploadTemplateFileToolName);
   return {
-    records,
     uploads: served,
     downloadsFor(ctx) {
-      return declaredFiles(ctx.mcpReq.envelope).download ? createDownloads(client, store, options.filesUrl, maxFileBytes, ctx.mcpReq.signal) : undefined;
+      return declaredFiles(ctx.mcpReq.envelope).download ? createDownloads(client, store, filesUrl, maxFileBytes, ctx.mcpReq.signal) : undefined;
     },
     extension: {
       id: FILES_EXTENSION,
