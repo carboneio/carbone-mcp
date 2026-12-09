@@ -33,7 +33,7 @@ const DOWNLOAD_SECONDS = 3600;
 const UPLOAD_TARGET_SECONDS = 25 * 60;
 /** An upload's requestState outlives its target, so a transfer started late still has time for the retry. */
 const STATE_SECONDS = 3600;
-/** The retry streams the file into Carbone within this: clients wait 60 s for a tool call. */
+/** The retry checks the file and streams it into Carbone within this, in all: clients wait 60 s for a tool call. */
 const FINALIZE_TIMEOUT_MS = 50_000;
 /** The extension's errors: a capability the call did not declare, and a requestState or binding that fails. */
 const MISSING_CAPABILITY = -32021;
@@ -195,6 +195,8 @@ export function createFileTransfers(options: {
     }
 
     // The retry, in the order the extension sets: state, binding, bytes, consume, finalize.
+    const deadline = Date.now() + FINALIZE_TIMEOUT_MS;
+    const left = () => Math.max(1, deadline - Date.now());
     const opened = typeof state === 'string' ? states.open(state) : undefined;
     if (!opened) throw new ProtocolError(INVALID_PARAMS, 'This upload has expired or is not valid: send the file again.');
     if (opened.b !== binding(ctx, raw, opened.k)) throw new ProtocolError(INVALID_PARAMS, 'This call does not match the one the file was sent for.');
@@ -203,7 +205,7 @@ export function createFileTransfers(options: {
     const check: BodyProgress = { received: 0, done: false };
     try {
       if (await store.size(opened.k) !== opened.z) return fail('The file was not received: send it again.');
-      const staged = await store.stream(opened.k, FINALIZE_TIMEOUT_MS);
+      const staged = await store.stream(opened.k, left());
       if (!staged) return fail('The file was not received: send it again.');
       for await (const _ of verifiedBody(staged, { size: opened.z, sha256: opened.h }, check)) { /* hashing */ }
     } catch (err) {
@@ -224,7 +226,7 @@ export function createFileTransfers(options: {
     const name = fields.name ?? (file.name?.slice(0, 200) || undefined);
     const progress: BodyProgress = { received: 0, done: false };
     try {
-      const staged = await store.stream(opened.k, FINALIZE_TIMEOUT_MS);
+      const staged = await store.stream(opened.k, left());
       if (!staged) return fail('The file was not received: send it again.');
       const { versioning, id, category, comment, tags, deployedAt, expireAt } = fields;
       const result = await client.uploadTemplateStream({
@@ -233,7 +235,7 @@ export function createFileTransfers(options: {
         size: opened.z,
         // Checked again as it streams: a read that differs from the confirmed one stops before Carbone stores it.
         content: verifiedBody(staged, { size: opened.z, sha256: opened.h }, progress),
-        timeoutMs: FINALIZE_TIMEOUT_MS,
+        timeoutMs: left(),
       }, callOptionsFrom(ctx));
       const { text, structuredContent } = describeUpload(result, name, disabledTools);
       return { content: [{ type: 'text', text }], structuredContent };
