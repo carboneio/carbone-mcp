@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [2.6.2] - 2026-12-18
+
+### Changed
+
+- The MCP SDK moves to 2.6.0 (`@modelcontextprotocol/node` 2.1.3). For clients, two fixes show:
+  - A protocol request with invalid parameters now gets `-32602` (invalid params) instead of `-32603` (internal error).
+  - Over stdio, a large message, such as a template sent inline as base64, is now read in linear time instead of being copied again at every chunk.
+
+---
+
 ## [2.6.1] - 2026-12-09
 
 ### Changed

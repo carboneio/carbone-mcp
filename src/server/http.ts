@@ -218,7 +218,8 @@ export async function startHttpServer(options: {
   const skills = await loadServedSkills((message) => log('warn', { msg: 'skills', error: message }));
   const skill = servesCarboneSkill(skills);
   const baseOptions = serverOptionsFor({ allowLocalPath: false, allowFileOutput: false, allowUploadUrl: !!uploadIssuer, allowAsync: !!jobs, skill }, disabledTools);
-  const serverOptions = files ? { ...baseOptions, extensions: [files.extension] } : baseOptions;
+  const withSkills = { ...baseOptions, extensions: skills ? [skills] : [] };
+  const serverOptions = files ? { ...withSkills, extensions: [...withSkills.extensions, files.extension] } : withSkills;
   /** OAuth mode: how the first MCP requests were addressed is logged, to check the client address on a new platform. */
   let addressSamples = oauthGate ? 3 : 0;
 
@@ -257,7 +258,7 @@ export async function startHttpServer(options: {
   const mcpHandler = createMcpHandler(({ era }) => {
     // File transfers need protocol revision 2026-07-28: a 2025-era client gets the server as without MCP_FILES_URL.
     const withFiles = files && era !== 'legacy';
-    const mcpServer = new McpServer(serverInfo(version), withFiles ? serverOptions : baseOptions);
+    const mcpServer = new McpServer(serverInfo(version), withFiles ? serverOptions : withSkills);
     // HTTP clients are remote: they may neither write outputPath to the server's disk nor read
     // local paths from it (that would expose server files such as /proc/self/environ).
     registerTools(mcpServer, client, {
@@ -271,7 +272,6 @@ export async function startHttpServer(options: {
       skill,
     }, disabledTools);
     registerResources(mcpServer, client, disabledTools);
-    skills?.attach(mcpServer);
     // 2025 era: a method this server does not handle gets the SDK's own answer (HTTP 200), with the outcome recorded
     // for the access line. 2026-07-28 answers it 404 before any handler: the access line counts that 4xx itself.
     if (era === 'legacy') {

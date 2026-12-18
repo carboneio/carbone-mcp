@@ -1,6 +1,6 @@
 {
   "name": "carbone-mcp",
-  "version": "2.6.1",
+  "version": "2.6.2",
   "description": "Official Carbone MCP server: automate production-ready PDF, Word, Excel and PowerPoint documents from templates and JSON, and convert files with 100+ conversions, from Claude, ChatGPT, Cursor or any MCP client.",
   "type": "module",
   "main": "dist/index.js",
@@ -75,16 +75,16 @@
   "homepage": "https://carbone.io/documentation/developer/ai/mcp.html",
   "mcpName": "io.carbone/carbone-mcp",
   "dependencies": {
-    "@modelcontextprotocol/client": "2.5.0",
-    "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/node": "2.1.3",
+    "@modelcontextprotocol/server": "2.6.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
-    "@vitest/coverage-v8": "5.1.0",
-    "tsx": "4.23.15",
-    "typescript": "7.0.2",
-    "vitest": "5.1.0"
+    "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "5.1.2",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
   }
 }

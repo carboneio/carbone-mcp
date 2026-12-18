@@ -55,7 +55,8 @@ async function main() {
   // 2025-era (initialize) clients, calls the factory for each server instance it needs, and closes
   // when stdin ends so the process exits.
   const { disabledTools } = config;
-  const serverOptions = serverOptionsFor({ ...STDIO_IO, skill }, disabledTools);
+  const baseOptions = serverOptionsFor({ ...STDIO_IO, skill }, disabledTools);
+  const serverOptions = skills ? { ...baseOptions, extensions: [skills] } : baseOptions;
   serveStdio(() => {
     const server = new McpServer(serverInfo(version), serverOptions);
     // stdio runs locally, so writing outputPath files to disk is meaningful.
@@ -68,7 +69,6 @@ async function main() {
       skill,
     }, disabledTools);
     registerResources(server, client, disabledTools);
-    skills?.attach(server);
     return server;
   }, {
     // The SDK caps one stdio message at 10 MB (STDIO_DEFAULT_MAX_BUFFER_SIZE) and closes the session past it.
